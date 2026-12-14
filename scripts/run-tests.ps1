@@ -14,7 +14,8 @@ $tests = @(
     "scripts\test_filename_parser.py",
     "scripts\test_intake_routing.py",
     "scripts\test_media_intake.py",
-    "scripts\test_config_resilience.py"
+    "scripts\test_config_resilience.py",
+    "scripts\test_intake_safety.py"
 )
 
 $failures = 0

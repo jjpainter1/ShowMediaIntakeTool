@@ -63,6 +63,9 @@ def unexpected_error_message(action: str) -> str:
 
 def user_message_for_unexpected(exc: BaseException, action: str) -> str:
     """Log *exc* and return a message that does not include it."""
-    logging.getLogger(_LOGGER_NAME).exception("Unexpected error while %s", action)
-    del exc
+    logging.getLogger(_LOGGER_NAME).error(
+        "Unexpected error while %s",
+        action,
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
     return unexpected_error_message(action)

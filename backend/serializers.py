@@ -273,6 +273,15 @@ def execution_result_to_dict(result: ExecutionResult) -> dict:
             {"source_path": str(src), "reason": reason}
             for src, reason in result.copy_failures
         ],
+        "items": [
+            {
+                "source": str(item.source),
+                "destination": str(item.destination),
+                "outcome": item.outcome,
+                "reason": item.reason,
+            }
+            for item in result.items
+        ],
     }
 
 
@@ -283,11 +292,13 @@ def intake_scan_result_to_dict(
     source_path: Path,
     *,
     intake_mode: str = "routed",
+    scan_id: str = "",
 ) -> dict:
     return {
         "show_path": str(show_root),
         "source_path": str(source_path),
         "intake_mode": intake_mode,
+        "scan_id": scan_id,
         "plans": [file_plan_to_dict(p, show_root) for p in plans],
         "stale_folders": [stale_folder_to_dict(sf) for sf in stale_folders],
     }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   createShow,
+  describeApiError,
   fetchDashboard,
   fetchHealth,
   fetchRecentShows,
@@ -13,7 +14,9 @@ import {
   type DashboardViewMode,
   type ShowSummary,
 } from './lib/api'
+import { useBackendConnection } from './lib/useBackendConnection'
 import { pickFolder } from './lib/folderPicker'
+import { Banner } from './components/Banner'
 import { MigrationModal } from './components/MigrationModal'
 import { NewShowModal } from './components/NewShowModal'
 import { LaunchScreen } from './screens/LaunchScreen'
@@ -46,6 +49,11 @@ function App() {
   const [dashboardViewPref, setDashboardViewPref] = useState<DashboardViewMode | null>(null)
   const [intakeBusy, setIntakeBusy] = useState(false)
   const [configDirty, setConfigDirty] = useState(false)
+  const [reconnectedNote, setReconnectedNote] = useState(false)
+  const loadedShowRef = useRef<ShowSummary | null>(null)
+  useEffect(() => {
+    loadedShowRef.current = loadedShow
+  }, [loadedShow])
 
   const refreshRecent = useCallback(async () => {
     const shows = await fetchRecentShows()
@@ -95,7 +103,7 @@ function App() {
         if (err instanceof ApiError && err.status === 409) {
           setMigrationPath(path)
         } else {
-          setLaunchError(err instanceof Error ? err.message : 'Failed to load show')
+          setLaunchError(describeApiError(err))
         }
       } finally {
         setActionLoading(false)
@@ -104,40 +112,39 @@ function App() {
     [openShow],
   )
 
-  useEffect(() => {
-    let cancelled = false
-
-    async function init() {
-      try {
-        const [health, shows] = await Promise.all([fetchHealth(), fetchRecentShows()])
-        if (!cancelled) {
-          setRecentShows(shows)
-          if (health.phase !== undefined && health.phase < 5) {
-            setLaunchError(
-              'Backend is out of date (phase ' +
-                health.phase +
-                '). Run .\\scripts\\start-backend.ps1 to restart on port 18080 with config editor support.',
-            )
-          } else {
-            setLaunchError(null)
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setLaunchError(err instanceof Error ? err.message : 'Failed to reach backend')
-        }
-      } finally {
-        if (!cancelled) {
-          setLaunchLoading(false)
-        }
+  const loadLaunchData = useCallback(async () => {
+    setLaunchLoading(true)
+    try {
+      const [health, shows] = await Promise.all([fetchHealth(), fetchRecentShows()])
+      setRecentShows(shows)
+      if (health.phase !== undefined && health.phase < 5) {
+        setLaunchError(
+          'The backend is older than this app. Close the app and open it again from the shortcut.',
+        )
+      } else {
+        setLaunchError(null)
       }
-    }
-
-    void init()
-    return () => {
-      cancelled = true
+    } catch (err) {
+      setLaunchError(describeApiError(err))
+    } finally {
+      setLaunchLoading(false)
     }
   }, [])
+
+  const { state: connectionState, retry: retryConnection } = useBackendConnection({
+    onConnected: () => {
+      void loadLaunchData()
+    },
+    onReconnected: () => {
+      setReconnectedNote(true)
+      window.setTimeout(() => setReconnectedNote(false), 3000)
+      void loadLaunchData()
+      const open = loadedShowRef.current
+      if (open) {
+        void refreshDashboard(open.path)
+      }
+    },
+  })
 
   async function handleBrowse() {
     const selected = await pickFolder()
@@ -159,7 +166,7 @@ function App() {
       setMigrationPath(null)
       await openShow(summary)
     } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : 'Migration failed')
+      setLaunchError(describeApiError(err))
     } finally {
       setActionLoading(false)
     }
@@ -173,7 +180,7 @@ function App() {
       setShowNewShowModal(false)
       await openShow(summary, 'config')
     } catch (err) {
-      setLaunchError(err instanceof Error ? err.message : 'Failed to create show')
+      setLaunchError(describeApiError(err))
     } finally {
       setActionLoading(false)
     }
@@ -202,9 +209,38 @@ function App() {
     setActiveView(view)
   }
 
+  const connectionPanel =
+    connectionState.status === 'failed'
+      ? connectionState.kind === 'auth'
+        ? 'failed-auth'
+        : 'failed-unreachable'
+      : connectionState.status === 'connected'
+        ? 'connected'
+        : 'connecting'
+
+  const connectionBanner =
+    connectionState.status === 'reconnecting' ? (
+      <div className="reconnect-banner">
+        <Banner>Lost connection to the backend — reconnecting…</Banner>
+      </div>
+    ) : connectionState.status === 'failed' && mode === 'show' ? (
+      <div className="reconnect-banner">
+        <Banner>
+          {connectionState.kind === 'auth'
+            ? 'The app and its backend no longer match. Close every Show Media Intake window and open the app again.'
+            : "Can't reach the Show Media Intake backend. Close this window and open the app from its desktop shortcut."}
+        </Banner>
+      </div>
+    ) : reconnectedNote ? (
+      <div className="reconnect-banner">
+        <Banner icon="✓">Reconnected.</Banner>
+      </div>
+    ) : null
+
   if (mode === 'show' && loadedShow) {
     return (
       <>
+        {connectionBanner}
         <ShowLayout
           show={loadedShow}
           activeView={activeView}
@@ -250,10 +286,13 @@ function App() {
 
   return (
     <>
+      {connectionBanner}
       <LaunchScreen
         recentShows={recentShows}
         loading={launchLoading || actionLoading}
         error={launchError}
+        connection={connectionPanel}
+        onRetry={retryConnection}
         onSelectShow={(path) => void tryLoadShow(path)}
         onBrowse={() => void handleBrowse()}
         onNewShow={() => setShowNewShowModal(true)}

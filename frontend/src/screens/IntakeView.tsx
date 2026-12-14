@@ -8,7 +8,6 @@ import {
   type RefObject,
 } from 'react'
 import {
-  ApiError,
   executeIntake,
   copyProgressPercent,
   fetchShowConfig,
@@ -272,13 +271,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
         setSourcePath(selected)
       }
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setError(
-          'Folder picker unavailable. Restart the backend: .\\scripts\\start-backend.ps1',
-        )
-      } else {
-        setError(err instanceof Error ? err.message : 'Could not open folder picker')
-      }
+      setError(formatIntakeError(err))
     }
   }
 

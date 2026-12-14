@@ -1,21 +1,21 @@
-declare const __BACKEND_PORT__: string | undefined
+import { notifyBackendAuthMismatch, notifyBackendUnreachable } from './backendConnection'
 
-const DEFAULT_BACKEND_PORT = 18080
-
-function productionApiBase(): string {
-  const port = __BACKEND_PORT__ ? Number(__BACKEND_PORT__) : DEFAULT_BACKEND_PORT
-  return `http://127.0.0.1:${port}`
-}
-
-const API_BASE =
-  import.meta.env.VITE_API_BASE ??
-  (import.meta.env.DEV ? '' : productionApiBase())
+const API_BASE = import.meta.env.DEV ? (import.meta.env.VITE_API_BASE ?? '') : ''
 
 export type HealthResponse = {
   status: string
   phase?: number
   ffprobe_available: boolean
   user_data_root: string
+  app?: string
+  app_version?: string
+  instance_id?: string
+  auth_required?: boolean
+}
+
+export type BackendEndpoint = {
+  base: string
+  token: string | null
 }
 
 export type RecentShow = {
@@ -113,22 +113,22 @@ export class ApiError extends Error {
   }
 }
 
-const STALE_BACKEND_MESSAGE =
-  'Dashboard API is unavailable. Restart the Python backend with ' +
-  'python -m uvicorn backend.main:app --reload --port 18080 ' +
-  '(an older process may still be running without Phase 2 routes).'
+export class BackendUnreachableError extends Error {
+  constructor() {
+    super("Can't reach the Show Media Intake backend.")
+    this.name = 'BackendUnreachableError'
+  }
+}
+
+export class BackendAuthError extends Error {
+  constructor() {
+    super('The app and its backend no longer match.')
+    this.name = 'BackendAuthError'
+  }
+}
 
 export function formatDashboardError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.status === 404 && (err.message === 'Not Found' || err.message.includes('Not Found'))) {
-      return STALE_BACKEND_MESSAGE
-    }
-    return err.message
-  }
-  if (err instanceof Error) {
-    return err.message
-  }
-  return 'Failed to load dashboard'
+  return describeApiError(err)
 }
 
 type ParsedApiError = { message: string; code?: string }
@@ -161,11 +161,72 @@ async function parseError(response: Response): Promise<ParsedApiError> {
   }
 }
 
-async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    ...options,
-  })
+let cachedEndpoint: BackendEndpoint | null = null
+
+export async function resolveBackend(options?: { force?: boolean }): Promise<BackendEndpoint> {
+  if (import.meta.env.DEV) {
+    cachedEndpoint = { base: API_BASE, token: null }
+    return cachedEndpoint
+  }
+  if (cachedEndpoint && !options?.force) {
+    return cachedEndpoint
+  }
+  const { invoke } = await import('@tauri-apps/api/core')
+  try {
+    const config = await invoke<{ port: number; token: string }>('get_backend_config')
+    cachedEndpoint = { base: `http://127.0.0.1:${config.port}`, token: config.token }
+    return cachedEndpoint
+  } catch (err) {
+    console.debug(err)
+    throw new BackendUnreachableError()
+  }
+}
+
+async function apiRequest<T>(path: string, options?: RequestInit, allowRetry = true): Promise<T> {
+  let endpoint: BackendEndpoint
+  try {
+    endpoint = await resolveBackend()
+  } catch (err) {
+    if (err instanceof BackendUnreachableError) {
+      notifyBackendUnreachable()
+    }
+    throw err
+  }
+  const headers = new Headers(options?.headers)
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (endpoint.token) {
+    headers.set('X-SMIT-Token', endpoint.token)
+  }
+  let response: Response
+  try {
+    response = await fetch(`${endpoint.base}${path}`, { ...options, headers })
+  } catch (err) {
+    console.debug(err)
+    if (allowRetry) {
+      cachedEndpoint = null
+      return apiRequest(path, options, false)
+    }
+    notifyBackendUnreachable()
+    throw new BackendUnreachableError()
+  }
+  if (response.status === 401) {
+    if (allowRetry) {
+      cachedEndpoint = null
+      return apiRequest(path, options, false)
+    }
+    notifyBackendAuthMismatch()
+    throw new BackendAuthError()
+  }
+  if (response.status === 502 || response.status === 503 || response.status === 504) {
+    if (allowRetry) {
+      cachedEndpoint = null
+      return apiRequest(path, options, false)
+    }
+    notifyBackendUnreachable()
+    throw new BackendUnreachableError()
+  }
   if (!response.ok) {
     const parsed = await parseError(response)
     throw new ApiError(parsed.message, response.status, parsed.code)
@@ -409,10 +470,6 @@ export function shouldFallbackToHttp(startedSeen: boolean): boolean {
   return !startedSeen
 }
 
-const STALE_INTAKE_MESSAGE =
-  'Intake API unavailable. Restart the backend: .\\scripts\\start-backend.ps1 ' +
-  '(an older process may still be on port 18080 without Phase 4 routes).'
-
 function errorCode(err: unknown): string | undefined {
   if (err instanceof ApiError || err instanceof IntakeWebSocketError) {
     return err.code
@@ -425,31 +482,30 @@ export function intakeErrorReturnsToFolderSelect(err: unknown): boolean {
 }
 
 export function formatIntakeError(err: unknown): string {
-  if (errorCode(err) === 'scan_expired') {
-    return SCAN_EXPIRED_MESSAGE
-  }
-  if (err instanceof ApiError) {
-    if (err.status === 404) {
-      return STALE_INTAKE_MESSAGE
-    }
-    return err.message
-  }
-  if (err instanceof IntakeWebSocketError) {
-    return err.message
-  }
-  if (err instanceof Error) {
-    return err.message
-  }
-  return 'Intake operation failed'
+  return describeApiError(err)
 }
 
-function intakeWebSocket<TComplete>(
+function websocketUrl(base: string, path: string): string {
+  if (!base) {
+    return `${wsOrigin()}${path}`
+  }
+  const url = new URL(base)
+  const protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${protocol}//${url.host}${path}`
+}
+
+async function intakeWebSocket<TComplete>(
   path: string,
   payload: object,
   onEvent?: (data: Record<string, unknown>) => void,
 ): Promise<TComplete> {
+  const endpoint = await resolveBackend()
+  const message = {
+    ...payload,
+    ...(endpoint.token ? { token: endpoint.token } : {}),
+  }
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${wsOrigin()}${path}`)
+    const ws = new WebSocket(websocketUrl(endpoint.base, path))
     let settled = false
     let startedSeen = false
 
@@ -463,7 +519,7 @@ function intakeWebSocket<TComplete>(
     }
 
     ws.onopen = () => {
-      ws.send(JSON.stringify(payload))
+      ws.send(JSON.stringify(message))
     }
 
     ws.onmessage = (event) => {
@@ -520,14 +576,22 @@ function intakeWebSocket<TComplete>(
     }
 
     ws.onclose = (event) => {
-      if (!settled && !event.wasClean) {
+      if (settled) {
+        return
+      }
+      if (event.code === 4401 || event.code === 4403) {
+        notifyBackendAuthMismatch()
+        fail(new BackendAuthError())
+        return
+      }
+      if (!event.wasClean) {
         const copying = path.includes('/execute/')
-        fail(
-          new IntakeWebSocketError(
-            startedSeen && copying ? LOST_WHILE_COPYING : 'Could not connect to intake service',
-            { started: startedSeen },
-          ),
-        )
+        if (startedSeen && copying) {
+          fail(new IntakeWebSocketError(LOST_WHILE_COPYING, { started: true }))
+          return
+        }
+        notifyBackendUnreachable()
+        fail(new BackendUnreachableError())
       }
     }
   })
@@ -557,7 +621,13 @@ export async function scanIntake(
       },
     )
   } catch (err) {
-    if (!(err instanceof IntakeWebSocketError) || err.serverRejected) {
+    if (err instanceof BackendAuthError) {
+      throw err
+    }
+    if (err instanceof IntakeWebSocketError && err.serverRejected) {
+      throw err
+    }
+    if (!(err instanceof IntakeWebSocketError) && !(err instanceof BackendUnreachableError)) {
       throw err
     }
     const result = await apiRequest<IntakeScanResult>('/api/intake/scan', {
@@ -607,10 +677,13 @@ export async function executeIntake(
       },
     )
   } catch (err) {
-    if (!(err instanceof IntakeWebSocketError)) {
+    if (err instanceof BackendAuthError) {
       throw err
     }
-    if (err.serverRejected || !shouldFallbackToHttp(err.started)) {
+    if (!(err instanceof IntakeWebSocketError) && !(err instanceof BackendUnreachableError)) {
+      throw err
+    }
+    if (err instanceof IntakeWebSocketError && (err.serverRejected || !shouldFallbackToHttp(err.started))) {
       throw err
     }
     return apiRequest<IntakeExecuteResult>('/api/intake/execute', {
@@ -791,21 +864,8 @@ export function openSpecFile(outputPath: string): Promise<{ opened: boolean; pat
   })
 }
 
-const STALE_SPEC_MESSAGE =
-  'Spec API unavailable. Restart the backend: .\\scripts\\start-backend.ps1 ' +
-  '(an older process may still be on port 18080 without Phase 6 routes).'
-
 export function formatSpecError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.status === 404) {
-      return STALE_SPEC_MESSAGE
-    }
-    return err.message
-  }
-  if (err instanceof Error) {
-    return err.message
-  }
-  return 'Spec generation failed'
+  return describeApiError(err)
 }
 
 export function pickFileFromServer(
@@ -818,19 +878,49 @@ export function pickFileFromServer(
   ).then((data) => (data.cancelled || !data.path ? null : data.path))
 }
 
-const STALE_CONFIG_MESSAGE =
-  'Config API unavailable. Restart the backend: .\\scripts\\start-backend.ps1 ' +
-  '(an older process may still be on port 18080 without Phase 5 routes).'
-
 export function formatConfigError(err: unknown): string {
-  if (err instanceof ApiError) {
-    if (err.status === 404) {
-      return STALE_CONFIG_MESSAGE
+  return describeApiError(err)
+}
+
+const OLDER_BACKEND_MESSAGE =
+  'The backend is older than this app. Close the app and open it again from the shortcut.'
+
+const UNREACHABLE_MESSAGE =
+  "Can't reach the Show Media Intake backend. It will try again on its own."
+
+const GENERIC_ERROR = 'Something went wrong. Try that again.'
+
+const LEAKED_ERROR = /bad gateway|failed to fetch|not found|econnrefused|gateway timeout|service unavailable/i
+
+export function describeApiError(err: unknown): string {
+  console.debug(err)
+  if (errorCode(err) === 'scan_expired') {
+    return SCAN_EXPIRED_MESSAGE
+  }
+  if (err instanceof IntakeWebSocketError && err.message === LOST_WHILE_COPYING) {
+    return LOST_WHILE_COPYING
+  }
+  if (err instanceof BackendAuthError || (err instanceof ApiError && err.status === 401)) {
+    return 'The app and its backend no longer match. Close every Show Media Intake window and open the app again.'
+  }
+  if (
+    err instanceof BackendUnreachableError ||
+    err instanceof TypeError ||
+    (err instanceof ApiError && (err.status === 502 || err.status === 503 || err.status === 504))
+  ) {
+    return UNREACHABLE_MESSAGE
+  }
+  if (err instanceof ApiError && err.status === 404) {
+    return OLDER_BACKEND_MESSAGE
+  }
+  if (err instanceof ApiError || err instanceof IntakeWebSocketError) {
+    if (LEAKED_ERROR.test(err.message) || /^\d{3}$/.test(err.message.trim())) {
+      return GENERIC_ERROR
     }
     return err.message
   }
-  if (err instanceof Error) {
-    return err.message
+  if (err instanceof Error && LEAKED_ERROR.test(err.message)) {
+    return UNREACHABLE_MESSAGE
   }
-  return 'Config operation failed'
+  return GENERIC_ERROR
 }

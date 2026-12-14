@@ -6,7 +6,7 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ### Command line
 
-- The plan is a compact table, one row per file. An image sequence is one row with its frame count. `--json` leaves the plan off stderr unless `--verbose` is set. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence.
+- The plan is one row per file, sized to the terminal and never narrower than 80 columns. An image sequence stays one row and keeps its frame count when the name is shortened. Extra reasons show as `(+2 more)` until you pass `--verbose`. `--json` stderr is the one-line summary plus warnings; the log path is only in the JSON, and it is the file that run wrote. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence. `scripts\run-tests.ps1` accepts `-Python` or `SMIT_PYTHON` when the checkout has no `.venv` of its own.
 
 ## 2.2.2 - 2026-12-14
 

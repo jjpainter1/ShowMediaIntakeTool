@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import shutil
 import sys
 from pathlib import Path
 
@@ -251,7 +252,6 @@ def _reasons(plan: FilePlan) -> list[str]:
     return [text for text in (*plan.infos, *plan.warnings, *plan.failures) if text]
 
 
-_TABLE_WIDTH = 120
 _TABLE_INDENT = "  "
 _TABLE_GAP = "  "
 
@@ -265,45 +265,61 @@ def _print_plain(text: str) -> None:
         print(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
 
 
-def _ellipsis_middle(text: str, width: int) -> str:
-    if len(text) <= width:
-        return text
+_ELLIPSIS = "…"
+_VERBOSE_FOOTER = "Use --verbose to see every reason."
+
+
+def _table_width(width: int | None) -> int:
+    """Columns for the plan table. Never narrower than 80."""
+    if width is None:
+        width = shutil.get_terminal_size(fallback=(120, 24)).columns
     if width <= 0:
-        return ""
-    if width < 5:
-        return text[:width]
-    keep = width - 3
-    tail = keep // 2
-    head = keep - tail
-    return f"{text[:head]}...{text[-tail:]}"
+        width = 120
+    return max(80, width)
 
 
 def _ellipsis_end(text: str, width: int) -> str:
+    """Keep the start of text and end with an ellipsis when it does not fit."""
+    if width <= 0:
+        return ""
     if len(text) <= width:
         return text
-    if width <= 3:
-        return text[:width]
-    return text[: width - 3] + "..."
+    if width == 1:
+        return _ELLIPSIS
+    return text[: width - 1] + _ELLIPSIS
 
 
 def _fit_file_label(text: str, width: int) -> str:
+    """Truncate a filename at the end. Keep a trailing frame count intact."""
     mark = text.rfind(" (")
     if mark > 0 and text.endswith(" frames)"):
         suffix = text[mark:]
-        if len(suffix) + 4 <= width:
-            return _ellipsis_middle(text[:mark], width - len(suffix)) + suffix
-    return _ellipsis_middle(text, width)
+        if len(suffix) < width:
+            return _ellipsis_end(text[:mark], width - len(suffix)) + suffix
+    return _ellipsis_end(text, width)
+
+
+def _fit_note(note: str, hint: str, width: int) -> str:
+    """First reason, then a '(+N more)' hint, both kept inside the column."""
+    if width <= 0:
+        return ""
+    if not hint:
+        return _ellipsis_end(note, width)
+    if len(hint) >= width:
+        return _ellipsis_end(hint.lstrip(), width)
+    body = _ellipsis_end(note, width - len(hint)) if note else ""
+    return body + hint
 
 
 def _line_width(widths: list[int]) -> int:
     return len(_TABLE_INDENT) + sum(widths) + len(_TABLE_GAP) * (len(widths) - 1)
 
 
-def _fit_widths(natural: list[int]) -> list[int]:
-    """Keep the table near 120 columns. Shrink the file name, then the note."""
+def _fit_widths(natural: list[int], table_width: int) -> list[int]:
+    """Shrink columns until one row fits. File name first, then the note."""
     widths = natural[:]
-    floors = [12, 6, 8, 4]
-    while _line_width(widths) > _TABLE_WIDTH:
+    floors = [16, 6, 8, 12]
+    while _line_width(widths) > table_width:
         if widths[0] > floors[0] and (widths[0] >= widths[3] or widths[3] <= floors[3]):
             widths[0] -= 1
         elif widths[3] > floors[3]:
@@ -312,6 +328,8 @@ def _fit_widths(natural: list[int]) -> list[int]:
             widths[2] -= 1
         elif widths[1] > floors[1]:
             widths[1] -= 1
+        elif widths[0] > 1:
+            widths[0] -= 1
         else:
             break
     return widths
@@ -325,15 +343,16 @@ def _file_label(plan: FilePlan) -> str:
     return name
 
 
-def _note_source(plan: FilePlan) -> str:
-    """Short reason for the note column. A failure beats a warning or an info line."""
+def _counted_reasons(plan: FilePlan) -> list[str]:
+    """Reasons that can appear in the note. The frame count already has its own place."""
     ordered = (*plan.failures, *plan.warnings, *plan.infos)
+    reasons: list[str] = []
     for text in ordered:
         cleaned = text.strip()
         if not cleaned or cleaned.startswith("Image sequence:"):
             continue
-        return cleaned
-    return ""
+        reasons.append(cleaned)
+    return reasons
 
 
 def _destination_folder(plan: FilePlan, show: Path) -> str:
@@ -360,64 +379,106 @@ def _destination_folder(plan: FilePlan, show: Path) -> str:
     return text
 
 
-def _detail_reasons(plan: FilePlan, note: str, shown: str, *, verbose: bool) -> list[str]:
-    """Full reasons under a row when the note cell cannot carry them."""
-    reasons = _reasons(plan)
-    if verbose:
-        full = reasons
-    elif plan.action is Action.ROUTE_TO_REVIEW or plan.failures:
-        full = [text for text in reasons if not text.startswith("Image sequence:")]
-    else:
-        return []
-    if not full:
-        return []
-    # The note cell already shows its reason when that sentence fits.
-    # Repeat it only when the cell had to cut the sentence off.
-    if shown == note:
-        return [text for text in full if text != note]
-    return full
+def _more_hint(extra: int) -> str:
+    if extra <= 0:
+        return ""
+    return f" (+{extra} more)"
 
 
-def format_plan_table(plans: list[FilePlan], show: Path, *, verbose: bool = False) -> str:
-    """One aligned row per file. Same shape as console_ui.format_table, within 120 columns."""
+def _wrap_detail(text: str, table_width: int) -> list[str]:
+    """Indent a full reason, breaking it so the line stays inside the terminal."""
+    indent = "    "
+    room = table_width - len(indent)
+    if room < 8:
+        indent = "  "
+        room = max(1, table_width - len(indent))
+    if len(text) <= room:
+        return [indent + text]
+    lines: list[str] = []
+    rest = text
+    while rest:
+        lines.append(indent + rest[:room])
+        rest = rest[room:]
+    return lines
+
+
+def _verbose_details(plan: FilePlan, note: str, shown_note: str) -> list[str]:
+    """Every reason --verbose should print. Skip one that is already fully visible."""
+    reasons = [text.strip() for text in _reasons(plan) if text and text.strip()]
+    if shown_note == note and note:
+        return [text for text in reasons if text != note]
+    return reasons
+
+
+def format_plan_table(
+    plans: list[FilePlan],
+    show: Path,
+    *,
+    verbose: bool = False,
+    width: int | None = None,
+) -> str:
+    """One aligned row per file, sized to the terminal and never narrower than 80."""
+    table_width = _table_width(width)
     headers = ["File", "Action", "Destination", "Note"]
-    prepared: list[tuple[FilePlan, str, str, str, str]] = []
+    prepared: list[tuple[str, str, str, str, str, FilePlan]] = []
+    hidden = 0
     for plan in plans:
+        counted = _counted_reasons(plan)
+        extra = max(0, len(counted) - 1)
+        if extra and not verbose:
+            hidden += extra
+        note = counted[0] if counted else ""
+        hint = "" if verbose else _more_hint(extra)
         prepared.append((
-            plan,
             _file_label(plan),
             _ACTION_WORDS[plan.action],
             _destination_folder(plan, show),
-            _note_source(plan),
+            note,
+            hint,
+            plan,
         ))
     widths = [len(header) for header in headers]
-    for _plan, label, action, dest, note in prepared:
+    for label, action, dest, note, hint, _plan in prepared:
         widths[0] = max(widths[0], len(label))
         widths[1] = max(widths[1], len(action))
         widths[2] = max(widths[2], len(dest))
-        widths[3] = max(widths[3], len(note))
-    widths = _fit_widths(widths)
+        widths[3] = max(widths[3], len(note) + len(hint))
+    widths = _fit_widths(widths, table_width)
 
     lines = [
-        _TABLE_INDENT + _TABLE_GAP.join(header.ljust(widths[index]) for index, header in enumerate(headers)).rstrip(),
-        _TABLE_INDENT + _TABLE_GAP.join("-" * width for width in widths),
+        _TABLE_INDENT + _TABLE_GAP.join(
+            header.ljust(widths[index]) for index, header in enumerate(headers)
+        ).rstrip(),
+        _TABLE_INDENT + _TABLE_GAP.join("-" * column for column in widths),
     ]
-    for plan, label, action, dest, note in prepared:
+    for label, action, dest, note, hint, plan in prepared:
+        shown_note = _fit_note(note, hint, widths[3])
         cells = [
             _fit_file_label(label, widths[0]),
             _ellipsis_end(action, widths[1]),
             _ellipsis_end(dest, widths[2]),
-            _ellipsis_end(note, widths[3]),
+            shown_note,
         ]
-        row = _TABLE_INDENT + _TABLE_GAP.join(cell.ljust(widths[index]) for index, cell in enumerate(cells))
+        row = _TABLE_INDENT + _TABLE_GAP.join(
+            cell.ljust(widths[index]) for index, cell in enumerate(cells)
+        )
         lines.append(row.rstrip())
-        for reason in _detail_reasons(plan, note, cells[3], verbose=verbose):
-            lines.append("    " + reason)
+        if verbose:
+            for reason in _verbose_details(plan, note, shown_note):
+                lines.extend(_wrap_detail(reason, table_width))
+    if hidden and not verbose:
+        lines.append(f"{_TABLE_INDENT}{_VERBOSE_FOOTER}")
     return "\n".join(lines)
 
 
-def print_plan_table(plans: list[FilePlan], show: Path, *, verbose: bool = False) -> None:
-    _print_plain(format_plan_table(plans, show, verbose=verbose))
+def print_plan_table(
+    plans: list[FilePlan],
+    show: Path,
+    *,
+    verbose: bool = False,
+    width: int | None = None,
+) -> None:
+    _print_plain(format_plan_table(plans, show, verbose=verbose, width=width))
 
 
 def _print_plan(plans: list[FilePlan], show: Path, *, verbose: bool, include_table: bool) -> None:
@@ -635,7 +696,11 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
         )
 
     try:
-        result = execute_plan(plans, show, who="CLI") if plans else ExecutionResult()
+        result = (
+            execute_plan(plans, show, who="CLI", announce=not args.json)
+            if plans
+            else ExecutionResult()
+        )
     except IntakeBusyError as exc:
         message = str(exc)
         print_blank()
@@ -678,12 +743,14 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
 
     review_count = len(result.routed_to_review)
     failed = len(result.copy_failures)
-    print_blank()
-    print_info(
+    summary = (
         f"{len(result.copied)} copied, {len(result.skipped)} already delivered, "
         f"{review_count} sent to _REVIEW, {failed} failed."
     )
-    print_info(f"Log: {log_path}")
+    print_blank()
+    print_info(summary)
+    if not args.json:
+        print_info(f"Log: {log_path}")
     if failed:
         for src, reason in result.copy_failures:
             print_error(f"{src.name}: {reason}")
@@ -695,7 +762,8 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
         code = EXIT_REVIEW
     else:
         message = "Copy finished."
-        print_success(message)
+        if not args.json:
+            print_success(message)
         code = EXIT_OK
     return code, _summary_payload(
         command="intake",

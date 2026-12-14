@@ -22,6 +22,13 @@ from modules.filename_parser import FullMatch, ParsedFilename
 from modules.intake_lock import show_intake_lock
 
 
+def _app_version() -> str:
+    data = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))
+    version = data.get("app_version") if isinstance(data, dict) else None
+    assert version, data
+    return str(version)
+
+
 def _config(*, strictness: dict | None = None) -> dict:
     data = {
         "schema_version": 2,
@@ -169,7 +176,7 @@ def test_help_and_version() -> None:
     assert "6" in text
     version_cap = _Capture()
     assert version_cap.run(["--version"]) == 0
-    assert "2.2.2" in version_cap.out.getvalue()
+    assert _app_version() in version_cap.out.getvalue()
     print("PASS  --help and --version print")
 
 
@@ -437,6 +444,10 @@ def test_plan_table_is_one_row_per_file() -> None:
 
             cap = _Capture()
             with (
+                patch(
+                    "modules.cli_batch.shutil.get_terminal_size",
+                    return_value=os.terminal_size((120, 24)),
+                ),
                 _patches()[0],
                 _patches()[1],
                 patch("modules.intake.parse_filename", side_effect=parse),
@@ -457,32 +468,27 @@ def test_plan_table_is_one_row_per_file() -> None:
                 assert str(show) not in row
             long_row = _row_containing(text, "OpeningNight")
             assert long_row
-            assert "..." in long_row
+            assert "…" in long_row
             assert long_name not in text
             assert long_name[:12] in long_row
-            assert long_name[-8:] in long_row
+            assert long_name[-8:] not in long_row
             sequence_row = _row_containing(text, "SCR01_Fire_0001.tga")
             assert "frames" in sequence_row
             assert "SCR01_Fire_0002.tga" not in text
             review_row = _row_containing(text, "Screens_Opening")
             assert "_REVIEW\\" in review_row
             assert "—" not in review_row
-            detail = [
-                line for line in text.splitlines()
-                if line.startswith("    ") and "Screens" in line
-            ]
-            assert detail, text
+            assert "(+" in review_row and "more)" in review_row
+            assert "Use --verbose to see every reason." in text
+            assert not any(line.startswith("    ") for line in text.splitlines())
             for line in text.splitlines():
-                if line.startswith("    "):
-                    continue
                 if "File" in line or "----" in line or ".mov" in line or ".tga" in line:
                     assert len(line) <= 120, line
             table_blob = "\n".join(
                 line for line in text.splitlines()
-                if "Destination" in line or "SCR01\\" in line or "_REVIEW\\" in line or line.startswith("    ")
+                if "Destination" in line or "SCR01\\" in line or "_REVIEW\\" in line
             )
             table_blob.encode("cp1252")
-            table_blob.encode("cp437")
         finally:
             restore()
     print("PASS  plan output is a compact table that fits a cp1252 console")
@@ -526,25 +532,82 @@ def test_plan_table_details_and_verbose() -> None:
         sequence_paths=frames,
         infos=["Image sequence: 4 frames"],
     )
-    quiet = format_plan_table([review, warned, sequence], show, verbose=False)
+    quiet = format_plan_table([review, warned, sequence], show, verbose=False, width=120)
     quiet.encode("cp1252")
     for line in quiet.splitlines():
-        if not line.startswith("    "):
-            assert len(line) <= 120, line
+        assert len(line) <= 120, line
+        assert not line.startswith("    ")
     review_row = _row_containing(quiet, "Screens_Opening")
     assert "_REVIEW\\" in review_row
     assert long_reason not in review_row
-    assert any(line.startswith("    ") and long_reason in line for line in quiet.splitlines())
-    assert any(line.startswith("    ") and "SCRall" in line for line in quiet.splitlines())
+    assert "(+1 more)" in review_row
+    assert "SCRall" not in quiet
+    assert "Use --verbose to see every reason." in quiet
     warn_row = _row_containing(quiet, "SCR01_Opening")
     assert "Color space is bt2020." in warn_row
+    assert "(+1 more)" in warn_row
     assert "Audio is 5.1." not in quiet
     sequence_row = _row_containing(quiet, "SCR01_Fire_0001.tga")
-    assert "4 frames" in sequence_row
+    assert "(4 frames)" in sequence_row
     assert "0002" not in quiet
-    loud = format_plan_table([warned], show, verbose=True)
+    loud = format_plan_table([warned], show, verbose=True, width=120)
     assert any(line.startswith("    ") and "Audio is 5.1." in line for line in loud.splitlines())
-    print("PASS  review rows keep full reasons underneath, and --verbose shows every reason")
+    assert "(+1 more)" not in loud
+    assert "Use --verbose" not in loud
+    print("PASS  extra reasons stay on the row until --verbose")
+
+
+def test_plan_table_fits_in_80_columns() -> None:
+    from modules.cli_batch import format_plan_table
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    frames = [
+        Path(f"SCR03_ImageSequence_v01_OpeningNightCut_{index:04d}.tga")
+        for index in range(1, 11)
+    ]
+    sequence = FilePlan(
+        source_path=frames[0],
+        parsed=_match(frames[0].name),
+        specs=None,
+        target_screen="SCR03",
+        destination_path=show / "Media" / "SCR03" / frames[0].name,
+        action=Action.COPY,
+        sequence_paths=frames,
+        infos=["Image sequence: 10 frames"],
+    )
+    long_reason = (
+        "Date '2026-06-18' is not in YYYYMMDD form, and the screen id is not in this show."
+    )
+    review = FilePlan(
+        source_path=Path("SCR02_WrongDateFormat_v01_20260618.mov"),
+        parsed=_match("SCR02_WrongDateFormat_v01_20260618.mov"),
+        specs=None,
+        target_screen=None,
+        destination_path=show / "Media" / "_REVIEW" / "SCR02_WrongDateFormat_v01_20260618.mov",
+        action=Action.ROUTE_TO_REVIEW,
+        failures=[
+            long_reason,
+            "Screen 'SCR02' is not in config.",
+            "Slug has characters this show does not allow.",
+        ],
+    )
+    table = format_plan_table([sequence, review], show, verbose=False, width=80)
+    table.encode("cp1252")
+    for line in table.splitlines():
+        assert len(line) <= 80, (len(line), line)
+    sequence_row = _row_containing(table, "SCR03_Imag")
+    assert "(10 frames)" in sequence_row
+    assert frames[0].name not in sequence_row
+    assert "…" in sequence_row
+    assert sequence_row.index("…") < sequence_row.index("(10 frames)")
+    review_row = _row_containing(table, "SCR02_Wrong")
+    assert "(+2 more)" in review_row
+    assert long_reason not in review_row
+    assert "…" in review_row
+    assert "Use --verbose to see every reason." in table
+    assert not any(line.startswith("    ") for line in table.splitlines())
+    print("PASS  an 80-column plan table does not wrap")
 
 
 def test_plan_table_prints_on_a_narrow_console() -> None:
@@ -697,9 +760,84 @@ def test_real_copy_still_writes_intake_log() -> None:
             logs = _intake_logs(show)
             assert len(logs) == 1
             assert (show / "Media" / "_LOGS" / "DeliveryLog.txt").is_file()
+            human = cap.out.getvalue()
+            assert "Log:" in human
+            assert "Copy finished" in human
         finally:
             restore()
     print("PASS  a real copy still writes the intake log")
+
+
+def test_json_copy_stderr_is_one_summary_line() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        restore = _quiet_data_root(root)
+        try:
+            show = _write_show(root)
+            source = root / "delivery"
+            name = "SCR01_Opening_v01_20260618.mov"
+            _plant(source / name, b"payload-bytes")
+            cap = _Capture()
+            with _patches()[0], _patches()[1], _patches()[2]:
+                code = cap.run(
+                    ["intake", "--show", str(show), "--source", str(source), "--yes", "--json"]
+                )
+            assert code == 0, cap.err.getvalue()
+            payload = json.loads(cap.out.getvalue())
+            assert payload["log_path"]
+            assert Path(payload["log_path"]).is_file()
+            content = [line for line in cap.err.getvalue().splitlines() if line.strip()]
+            assert content == [line for line in content if "copied" in line]
+            assert len(content) == 1, content
+            assert "Log:" not in cap.err.getvalue()
+            assert "Copy finished" not in cap.err.getvalue()
+        finally:
+            restore()
+    print("PASS  --json copy stderr is the summary line")
+
+
+def test_skip_rerun_log_path_is_the_file_this_run_wrote() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        restore = _quiet_data_root(root)
+        try:
+            show = _write_show(root)
+            source = root / "delivery"
+            name = "SCR01_Opening_v01_20260618.mov"
+            _plant(source / name, b"payload-bytes")
+            first = _Capture()
+            with _patches()[0], _patches()[1], _patches()[2]:
+                first_code = first.run(
+                    ["intake", "--show", str(show), "--source", str(source), "--yes", "--json"]
+                )
+            assert first_code == 0, first.err.getvalue()
+            first_payload = json.loads(first.out.getvalue())
+            first_path = Path(first_payload["log_path"])
+            assert first_path.is_file()
+            first_text = first_path.read_text(encoding="utf-8")
+            assert "OK" in first_text
+
+            second = _Capture()
+            with _patches()[0], _patches()[1], _patches()[2]:
+                second_code = second.run(
+                    ["intake", "--show", str(show), "--source", str(source), "--yes", "--json"]
+                )
+            assert second_code == 0, second.err.getvalue()
+            second_payload = json.loads(second.out.getvalue())
+            assert second_payload["results"]["copied"] == 0
+            assert second_payload["results"]["skipped"] == 1
+            second_path = Path(second_payload["log_path"])
+            assert second_path.is_file()
+            assert second_path != first_path
+            second_text = second_path.read_text(encoding="utf-8")
+            assert "SKIP" in second_text
+            assert first_path.read_text(encoding="utf-8") == first_text
+            logs = _intake_logs(show)
+            assert second_path in logs
+            assert logs[-1] == second_path or second_path == max(logs, key=lambda path: path.name)
+        finally:
+            restore()
+    print("PASS  a second run's log_path is the log that run wrote")
 
 
 def test_eof_at_menu_exits_cleanly_with_real_version() -> None:
@@ -722,7 +860,7 @@ def test_eof_at_menu_exits_cleanly_with_real_version() -> None:
             assert "EOFError" not in text
             assert "Traceback" not in text
             assert "Input ended" in text
-            assert "v2.2.1" in text
+            assert f"v{_app_version()}" in text
             assert "v2.0" not in text
         finally:
             restore()
@@ -793,11 +931,14 @@ def main() -> int:
         test_glyphs_do_not_crash_on_cp1252,
         test_plan_table_is_one_row_per_file,
         test_plan_table_details_and_verbose,
+        test_plan_table_fits_in_80_columns,
         test_plan_table_prints_on_a_narrow_console,
         test_json_stderr_is_summary_only,
         test_json_verbose_prints_the_plan,
         test_dry_run_and_missing_yes_write_no_intake_log,
         test_real_copy_still_writes_intake_log,
+        test_json_copy_stderr_is_one_summary_line,
+        test_skip_rerun_log_path_is_the_file_this_run_wrote,
         test_eof_at_menu_exits_cleanly_with_real_version,
         test_prefix_validation_message_is_a_sentence,
     ]

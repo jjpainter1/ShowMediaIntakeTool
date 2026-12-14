@@ -703,6 +703,64 @@ def test_second_execute_while_locked_raises_busy() -> None:
     print("PASS  a second execute while locked is rejected")
 
 
+def test_busy_message_while_locked_does_not_read_the_lock_byte() -> None:
+    """Hold the real lock and read the note. A planted file is not enough:
+    only a held lock makes Windows reject a read that reaches the lock byte.
+    """
+    from modules.intake_lock import LOCK_REGION_OFFSET, _busy_message, _lock_path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        show, _config = _write_show(Path(tmp))
+        held = threading.Event()
+        release = threading.Event()
+
+        def holder() -> None:
+            with show_intake_lock(show, "CLI"):
+                held.set()
+                release.wait(5)
+
+        thread = threading.Thread(target=holder)
+        thread.start()
+        assert held.wait(2)
+        reads: list[tuple[int, int]] = []
+        real_open = Path.open
+
+        def tracing_open(self, mode="r", buffering=-1, *args, **kwargs):
+            handle = real_open(self, mode, buffering, *args, **kwargs)
+            text_mode = str(mode)
+            if not str(self).endswith(".intake.lock") or "b" not in text_mode or "+" in text_mode:
+                return handle
+            assert buffering == 0, buffering
+
+            class _Probe:
+                def read(self, size=-1):
+                    pos = handle.tell()
+                    requested = size if isinstance(size, int) else -1
+                    reads.append((pos, requested))
+                    assert requested > 0, requested
+                    assert pos + requested <= LOCK_REGION_OFFSET, (pos, requested)
+                    return handle.read(size)
+
+                def close(self):
+                    handle.close()
+
+                def tell(self):
+                    return handle.tell()
+
+            return _Probe()
+
+        try:
+            with patch("pathlib.Path.open", tracing_open):
+                message = _busy_message(_lock_path(show))
+            assert "CLI" in message
+            assert "started" in message
+            assert reads, "the reader never opened the lock note"
+        finally:
+            release.set()
+            thread.join(2)
+    print("PASS  the busy message is read while the lock is held, and stops before the lock byte")
+
+
 def test_busy_message_reads_note_beside_the_lock_byte() -> None:
     """The Windows lock must not cover the JSON note, or the second process
     cannot read who started the copy and falls back to the generic sentence.
@@ -1042,6 +1100,7 @@ def main() -> int:
         test_scan_store_expiry_and_unknown_id,
         test_write_intake_log_survives_unrelated_destination,
         test_second_execute_while_locked_raises_busy,
+        test_busy_message_while_locked_does_not_read_the_lock_byte,
         test_busy_message_reads_note_beside_the_lock_byte,
         test_lock_released_after_exception,
         test_tmp_cleanup_scope,

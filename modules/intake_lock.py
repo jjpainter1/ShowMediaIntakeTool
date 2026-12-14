@@ -37,13 +37,39 @@ def _format_when(raw: str) -> str:
     return clock
 
 
+def _read_lock_note(path: Path) -> bytes:
+    """Read the note and stop before the locked byte.
+
+    A buffered read asks for 8 KB even when the caller wants less, and that
+    span includes the lock at LOCK_REGION_OFFSET. Windows then refuses the
+    whole read. Unbuffered, and never requesting that byte, is what works.
+    """
+    try:
+        handle = path.open("rb", buffering=0)
+    except OSError:
+        return b""
+    try:
+        chunks: list[bytes] = []
+        remaining = LOCK_REGION_OFFSET
+        while remaining > 0:
+            try:
+                piece = handle.read(remaining)
+            except OSError:
+                break
+            if not piece:
+                break
+            if len(piece) > remaining:
+                piece = piece[:remaining]
+            chunks.append(piece)
+            remaining -= len(piece)
+        return b"".join(chunks)
+    finally:
+        handle.close()
+
+
 def _read_lock_info(path: Path) -> dict:
     """Read the note at the start of the lock file, not the locked byte."""
-    try:
-        with path.open("rb") as handle:
-            blob = handle.read(LOCK_REGION_OFFSET)
-    except OSError:
-        return {}
+    blob = _read_lock_note(path)
     # Windows append mode used to ignore seek() and write the lock NUL in
     # front of the JSON. Keep reading a file that still looks like that.
     text = blob.strip(b"\x00").decode("utf-8", errors="replace").strip()

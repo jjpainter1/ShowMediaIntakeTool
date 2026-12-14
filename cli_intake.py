@@ -41,6 +41,9 @@ _SEP_WIDTH = 70
 
 def main() -> None:
     """Top-level entry point with crash guard."""
+    from modules.logsetup import configure_logging
+
+    configure_logging()
     try:
         _run()
     except SystemExit:
@@ -79,6 +82,7 @@ def _run() -> None:
         if config is None:
             continue  # setup declined or config aborted — loop back
 
+        _print_config_load_notes(config)
         created = ensure_media_structure(show_root, config)
         for name in created:
             print_info(f"Created folder: {name}/")
@@ -166,6 +170,25 @@ def _load_show(show_root: Path) -> ShowConfig | None:
             return None  # operator declined migration
 
     return load_config_with_retry(show_root)  # loops on errors until valid or Ctrl+C
+
+
+def _print_config_load_notes(config: ShowConfig) -> None:
+    """Say so when a load filled in defaults. The GUI shows the same notes."""
+    notes = [note.strip() for note in config.load_notes if note.strip()]
+    if not notes:
+        return
+    defaults = [note for note in notes if "was missing" in note]
+    count = len(defaults) if defaults else len(notes)
+    noun = "item" if count == 1 else "items"
+    print_blank()
+    if defaults:
+        print_warning(
+            f"This show's config was loaded with default settings for {count} {noun}."
+        )
+    else:
+        print_warning(f"This show's config was adjusted while loading ({count} {noun}).")
+    for note in notes:
+        print_warning(note)
 
 
 # ---------------------------------------------------------------------------

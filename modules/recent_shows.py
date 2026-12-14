@@ -1,6 +1,7 @@
 """Recent shows menu and .recent_shows.json memory."""
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -37,11 +38,30 @@ def load_recent_shows() -> list[RecentShow]:
     if not file.exists():
         return []
 
+    def _quarantine(reason: str) -> list[RecentShow]:
+        logging.getLogger("smit.config").error("Recent shows file unusable (%s): %s", reason, file)
+        corrupt = file.with_name(file.name + ".corrupt")
+        try:
+            if corrupt.exists():
+                corrupt.unlink()
+            file.replace(corrupt)
+        except OSError:
+            logging.getLogger("smit.config").exception(
+                "Could not quarantine unreadable recent shows file: %s", file
+            )
+        return []
+
     try:
         data = json.loads(file.read_text(encoding="utf-8"))
-        raw_entries = data.get("shows", [])
-    except (json.JSONDecodeError, OSError):
+    except json.JSONDecodeError:
+        return _quarantine("not valid JSON")
+    except OSError:
+        logging.getLogger("smit.config").exception("Could not read recent shows file: %s", file)
         return []
+
+    if not isinstance(data, dict):
+        return _quarantine("not a JSON object")
+    raw_entries = data.get("shows", [])
 
     shows: list[RecentShow] = []
     for entry in raw_entries:
@@ -80,11 +100,10 @@ def save_recent_shows(shows: list[RecentShow]) -> None:
         if s.dashboard_view is not None:
             entry["dashboard_view"] = s.dashboard_view
         entries.append(entry)
+    from modules.fsutil import atomic_write_text
+
     file = get_user_data_root() / _FILENAME
-    file.write_text(
-        json.dumps({"shows": entries}, indent=2),
-        encoding="utf-8",
-    )
+    atomic_write_text(file, json.dumps({"shows": entries}, indent=2))
 
 
 def add_or_update(show_path: Path, show_name: str) -> None:

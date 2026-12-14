@@ -13,6 +13,7 @@ import {
   copyProgressPercent,
   fetchShowConfig,
   formatIntakeError,
+  intakeErrorReturnsToFolderSelect,
   openIntakeLog,
   scanIntake,
   type IntakeAction,
@@ -72,6 +73,11 @@ function matchesFilter(plan: IntakeFilePlan, filter: PlanFilter): boolean {
     case 'skip':
       return plan.action === 'SKIP_IDENTICAL'
   }
+}
+
+function fileNameOf(path: string): string {
+  const parts = path.split(/[/\\]/)
+  return parts[parts.length - 1] || path
 }
 
 function resolutionLabel(plan: IntakeFilePlan): string {
@@ -154,6 +160,8 @@ function planFileCount(plan: IntakeFilePlan): number {
 
 export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) {
   const [phase, setPhase] = useState<IntakePhase>('select')
+  const [executeStarting, setExecuteStarting] = useState(false)
+  const executeGuard = useRef(false)
   const [sourcePath, setSourcePath] = useState(() => getIntakeSourcePath(show.path))
   const [scanProgress, setScanProgress] = useState({ current: 0, total: 0, filename: '' })
   const [scanResult, setScanResult] = useState<IntakeScanResult | null>(null)
@@ -301,9 +309,17 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
   }
 
   async function handleExecute() {
-    if (!scanResult) {
+    if (phase !== 'plan' || !scanResult || executeGuard.current) {
       return
     }
+    if (!scanResult.scan_id) {
+      setError('This scan is no longer available. Run the scan again.')
+      setScanResult(null)
+      setPhase('select')
+      return
+    }
+    executeGuard.current = true
+    setExecuteStarting(true)
     setError(null)
     setPhase('copying')
     setCopyLog([])
@@ -326,8 +342,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
       const result = await executeIntake(
         show.path,
         scanResult.source_path,
-        scanResult.plans,
-        scanResult.stale_folders,
+        scanResult.scan_id,
         (progress) => {
           const total = progress.total || totalFiles
           if (progress.status === 'skipped') {
@@ -352,9 +367,14 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
           copyDoneRef.current = progress.current
           setCopyProgress(nextProgress)
-          const line = `Copied ${progress.current} of ${total}: ${progress.filename} — ${
-            progress.status === 'done' ? 'done' : 'FAILED'
-          }`
+          const detail =
+            progress.status === 'failed' && progress.message
+              ? progress.message
+              : progress.status === 'done'
+                ? 'done'
+                : 'FAILED'
+          const verb = progress.status === 'failed' ? 'Failed' : 'Copied'
+          const line = `${verb} ${progress.current} of ${total}: ${progress.filename} — ${detail}`
           setCopyLog((lines) => [
             ...lines,
             {
@@ -369,7 +389,15 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
       onComplete()
     } catch (err) {
       setError(formatIntakeError(err))
-      setPhase('plan')
+      if (intakeErrorReturnsToFolderSelect(err)) {
+        setScanResult(null)
+        setPhase('select')
+      } else {
+        setPhase('plan')
+      }
+    } finally {
+      executeGuard.current = false
+      setExecuteStarting(false)
     }
   }
 
@@ -477,7 +505,12 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
             <button type="button" className="btn-secondary" onClick={resetToSelect}>
               ← Back
             </button>
-            <button type="button" className="btn-primary" onClick={() => void handleExecute()}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => void handleExecute()}
+              disabled={executeStarting}
+            >
               Proceed with Copy →
             </button>
           </div>
@@ -617,14 +650,18 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
   if (phase === 'complete' && executeResult && scanResult) {
     const { result } = executeResult
-    const copiedPlans = scanResult.plans.filter((p) =>
-      result.copied.some((path) => path.endsWith(p.filename)),
-    )
-    const reviewPlans = scanResult.plans.filter((p) =>
-      result.routed_to_review.some((path) => path.endsWith(p.filename)),
-    )
-    const skippedPlans = scanResult.plans.filter((p) => p.action === 'SKIP_IDENTICAL')
-    const copiedBytes = copiedPlans.reduce((sum, p) => sum + p.size_bytes, 0)
+    const items = result.items ?? []
+    const copiedItems = items.filter((item) => item.outcome === 'copied')
+    const reviewItems = items.filter((item) => item.outcome === 'routed_to_review')
+    const skippedItems = items.filter((item) => item.outcome === 'skipped')
+    const copiedBytes = copiedItems.reduce((sum, item) => {
+      const plan = scanResult.plans.find((candidate) => candidate.source_path === item.source)
+      if (!plan) {
+        return sum
+      }
+      const frames = plan.sequence_paths?.length ?? 1
+      return sum + Math.round(plan.size_bytes / frames)
+    }, 0)
 
     return (
       <div className="intake">
@@ -658,19 +695,9 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
             onToggle={() => setCopiedOpen((v) => !v)}
           >
             <ul className="intake-results-list">
-              {copiedPlans.map((plan) => (
-                <li key={plan.source_path}>
-                  <span>{plan.filename}</span>
-                  {plan.infos?.map((info) => (
-                    <p key={info} className="intake-sub-info">
-                      INFO: {info}
-                    </p>
-                  ))}
-                  {plan.warnings.map((w) => (
-                    <p key={w} className="intake-sub-warn">
-                      WARN: {w}
-                    </p>
-                  ))}
+              {copiedItems.map((item) => (
+                <li key={`${item.source}-${item.destination}`}>
+                  <span>{fileNameOf(item.destination)}</span>
                 </li>
               ))}
             </ul>
@@ -685,30 +712,40 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
             onToggle={() => setReviewOpen((v) => !v)}
           >
             <ul className="intake-results-list">
-              {reviewPlans.map((plan) => (
-                <li key={plan.source_path}>
-                  <span>{plan.filename}</span>
-                  {plan.failures.map((f) => (
-                    <p key={f} className="intake-sub-fail">
-                      FAIL: {f}
-                    </p>
-                  ))}
-                </li>
-              ))}
+              {reviewItems.map((item) => {
+                const renamed = fileNameOf(item.destination) !== fileNameOf(item.source)
+                const plan = scanResult.plans.find((candidate) => candidate.source_path === item.source)
+                return (
+                  <li key={`${item.source}-${item.destination}`}>
+                    <span>{fileNameOf(item.destination)}</span>
+                    {renamed && (
+                      <span className="intake-badge intake-badge-warn">renamed</span>
+                    )}
+                    {plan?.failures.map((failure) => (
+                      <p key={failure} className="intake-sub-fail">
+                        FAIL: {failure}
+                      </p>
+                    ))}
+                  </li>
+                )
+              })}
             </ul>
           </ResultsSection>
         )}
 
-        {skippedPlans.length > 0 && (
+        {skippedItems.length > 0 && (
           <ResultsSection
-            title={`• ${skippedPlans.length} files skipped (already present)`}
+            title={`• ${skippedItems.length} files skipped (already present)`}
             tone="muted"
             open={skippedOpen}
             onToggle={() => setSkippedOpen((v) => !v)}
           >
             <ul className="intake-results-list intake-results-muted">
-              {skippedPlans.map((plan) => (
-                <li key={plan.source_path}>{plan.filename}</li>
+              {skippedItems.map((item) => (
+                <li key={`${item.source}-${item.destination}`}>
+                  <span>{fileNameOf(item.destination)}</span>
+                  {item.reason && <p className="intake-sub-info">{item.reason}</p>}
+                </li>
               ))}
             </ul>
           </ResultsSection>
@@ -720,10 +757,14 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
             <ul className="intake-conflict-list">
               {result.copy_failures.map((item) => (
                 <li key={item.source_path}>
-                  {item.source_path} — {item.reason}
+                  <strong>{fileNameOf(item.source_path)}</strong>
+                  <p className="intake-sub-fail">{item.reason}</p>
                 </li>
               ))}
             </ul>
+            {executeResult.detail_log_path && (
+              <p className="intake-sub-info">Details: {executeResult.detail_log_path}</p>
+            )}
           </section>
         )}
 

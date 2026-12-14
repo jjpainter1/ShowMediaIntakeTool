@@ -140,9 +140,11 @@ def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) 
             if res.startswith("REPLACE") or (res and not re.fullmatch(r"\d+x\d+", res)):
                 screen["resolution"] = ""
 
-    config_path.write_text(
+    from modules.fsutil import atomic_write_text
+
+    atomic_write_text(
+        config_path,
         json.dumps(data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
     )
 
 
@@ -291,6 +293,13 @@ def load_config_with_retry(show_root: Path) -> ShowConfig | None:
             except KeyboardInterrupt:
                 print_blank()
                 return None
+            except EOFError:
+                print_blank()
+                print_error(
+                    "Input ended before the config was fixed. "
+                    "Edit show_config.json, then start the tool again."
+                )
+                raise SystemExit(1)
             open_in_editor(config_path)
             print_blank()
         except ConfigError as exc:

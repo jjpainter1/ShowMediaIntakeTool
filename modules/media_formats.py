@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -140,15 +141,15 @@ def parse_expected_media(data: object) -> ExpectedMediaConfig:
     )
 
 
-def image_sequence_key(path: Path) -> tuple[str, str] | None:
-    """Return (base_stem_lower, suffix_lower) when filename looks like a sequence frame."""
+def image_sequence_key(path: Path) -> tuple[str, str, str] | None:
+    """Return (folder, base stem, suffix) so frames from different folders stay apart."""
     if not is_recognized_still_extension(path.suffix):
         return None
     stem = path.stem
     match = _SEQUENCE_FRAME_RE.match(stem)
     if not match:
         return None
-    return match.group(1).lower(), path.suffix.lower()
+    return os.path.normcase(str(path.parent)), match.group(1).lower(), path.suffix.lower()
 
 
 def strip_sequence_frame_suffix(filename: str) -> str:
@@ -167,7 +168,7 @@ def group_image_sequence_paths(
 
     Uses recognized still extensions and the _NNNN frame suffix pattern only.
     """
-    grouped: dict[tuple[str, str], list[Path]] = {}
+    grouped: dict[tuple[str, str, str], list[Path]] = {}
     singleton_candidates: list[Path] = []
 
     for path in files:

@@ -1,6 +1,10 @@
 """Intake mode: two-phase plan + execute workflow."""
 
+import hashlib
+import logging
+import os
 import re
+import secrets
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -14,6 +18,7 @@ from modules.config import (
     effective_specs_for_screen,
     find_screen,
     is_flat_intake,
+    resolution_scan_error,
     strictness_level,
 )
 from modules.console_ui import (
@@ -41,6 +46,7 @@ from modules.filename_parser import (
 )
 from modules.ffprobe_wrapper import MediaSpecs, codec_tag_to_identifier, probe_file
 from modules.media_formats import (
+    _SEQUENCE_FRAME_RE,
     is_recognized_still_extension,
     is_still_media_kind,
     normalize_extension,
@@ -49,7 +55,17 @@ from modules.media_formats import (
 )
 from modules.setup import StaleFolder, detect_stale_folders, ensure_media_structure
 
+from modules.copy_errors import describe_copy_error
+from modules.intake_lock import IntakeBusyError
+
 from colorama import Fore, Style
+
+logger = logging.getLogger("smit.intake")
+
+# Same size and modified time counts as identical. Hash only when the times differ.
+# Tests flip this to show the quick-path limit (a same-mtime edit of equal size).
+HASH_ALWAYS_WHEN_SIZE_EQUAL = False
+_MTIME_TOLERANCE_NS = 2_000_000_000
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +91,22 @@ class ConflictInfo:
     incoming_version:  int
 
 
+class Match(Enum):
+    """How two files compared."""
+    QUICK_IDENTICAL = auto()
+    HASH_IDENTICAL = auto()
+    DIFFERENT = auto()
+
+
+@dataclass
+class CopyItem:
+    """One file to copy. The destination is final — execute does not rename again."""
+    source: Path
+    destination: Path
+    skip: bool = False
+    note: str | None = None
+
+
 @dataclass
 class FilePlan:
     """Proposed action and routing for a single source file."""
@@ -90,6 +122,29 @@ class FilePlan:
     version_conflict: ConflictInfo | None = None
     sequence_paths:   list[Path] = field(default_factory=list)
     media_kind:       str = "video"
+    copy_items:       list[CopyItem] = field(default_factory=list)
+    # str(source) -> (size, mtime_ns) captured when the plan was built. None if unreadable.
+    source_sigs:      dict[str, tuple[int, int] | None] = field(default_factory=dict)
+
+
+@dataclass
+class ItemOutcome:
+    """What happened to one source file during execute."""
+    source: Path
+    destination: Path
+    outcome: str  # copied | skipped | routed_to_review | failed
+    reason: str | None = None
+
+
+@dataclass
+class CopyOutcome:
+    """Result of one atomic copy. Truth value stays ``ok`` so older tests keep working."""
+    ok: bool
+    reason: str = ""
+    detail: str = ""
+
+    def __bool__(self) -> bool:
+        return self.ok
 
 
 @dataclass
@@ -99,6 +154,11 @@ class ExecutionResult:
     skipped:          list[Path] = field(default_factory=list)
     routed_to_review: list[Path] = field(default_factory=list)
     copy_failures:    list[tuple[Path, str]] = field(default_factory=list)
+    items:            list[ItemOutcome] = field(default_factory=list)
+
+
+class PlanRejected(Exception):
+    """The whole execute was refused before any file was copied."""
 
 
 # ---------------------------------------------------------------------------
@@ -195,8 +255,8 @@ def _validate_still_image_specs(
         screen_cfg = find_screen(config, target_screen_id)
         if screen_cfg is None:
             _apply(strictness["screen_id"], f"Screen '{target_screen_id}' is not in config")
-        elif screen_cfg.resolution and specs.width and specs.height:
-            expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+        elif screen_cfg.size and specs.width and specs.height:
+            expected_w, expected_h = screen_cfg.size
             if specs.width != expected_w or specs.height != expected_h:
                 _apply(
                     strictness["resolution"],
@@ -209,8 +269,8 @@ def _validate_still_image_specs(
             screen_cfg = find_screen(config, prefix)
             if screen_cfg is None:
                 _apply(strictness["screen_id"], f"Screen '{prefix}' is not in config")
-            elif screen_cfg.resolution and specs.width and specs.height:
-                expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+            elif screen_cfg.size and specs.width and specs.height:
+                expected_w, expected_h = screen_cfg.size
                 if specs.width != expected_w or specs.height != expected_h:
                     _apply(
                         strictness["resolution"],
@@ -218,11 +278,9 @@ def _validate_still_image_specs(
                     )
         elif prefix == "SCRall" and specs.width and specs.height:
             match = any(
-                s.resolution
-                and int(s.resolution.split("x")[0]) == specs.width
-                and int(s.resolution.split("x")[1]) == specs.height
+                s.size == (specs.width, specs.height)
                 for s in config.screens
-                if s.resolution
+                if s.size
             )
             if not match:
                 _apply(
@@ -247,8 +305,18 @@ def plan_file(
     show_root: Path,
     *,
     parse_filename_as: str | None = None,
+    reserved: set[str] | None = None,
+    resolve: bool = True,
 ) -> FilePlan:
     """Determine the action and destination for a single source file."""
+    if reserved is None:
+        reserved = set()
+
+    def finish(plan: FilePlan) -> FilePlan:
+        if not resolve:
+            return plan
+        return _finish_plan(plan, show_root, reserved)
+
     filename = source_path.name
     parse_name = parse_filename_as or filename
     parsed = parse_filename(parse_name, config)
@@ -275,7 +343,7 @@ def plan_file(
             failures=failures,
             warnings=warnings,
         )
-        return _apply_existing_file_check(plan, source_path, show_root)
+        return finish(plan)
 
     if isinstance(parsed, PartialMatch):
         screen_prefix = parsed.screen_prefix
@@ -295,7 +363,7 @@ def plan_file(
         specs = probe_file(source_path, config)
         if not specs.probe_succeeded:
             failures.append(f"Could not read file metadata: {specs.probe_error}")
-            return FilePlan(
+            return finish(FilePlan(
                 source_path=source_path,
                 parsed=parsed,
                 specs=specs,
@@ -304,7 +372,7 @@ def plan_file(
                 action=Action.ROUTE_TO_REVIEW,
                 failures=failures,
                 warnings=warnings,
-            )
+            ))
         validate_file_specs(
             specs,
             config,
@@ -325,11 +393,11 @@ def plan_file(
             warnings=warnings,
             failures=failures,
         )
-        return _apply_existing_file_check(plan, source_path, show_root)
+        return finish(plan)
 
     specs = probe_file(source_path, config)
     if not specs.probe_succeeded:
-        return FilePlan(
+        return finish(FilePlan(
             source_path=source_path,
             parsed=parsed,
             specs=specs,
@@ -338,7 +406,7 @@ def plan_file(
             action=Action.ROUTE_TO_REVIEW,
             failures=[f"Could not read file metadata: {specs.probe_error}"],
             warnings=warnings,
-        )
+        ))
 
     validate_file_specs(
         specs,
@@ -366,7 +434,7 @@ def plan_file(
         warnings=warnings,
         failures=failures,
     )
-    return _apply_existing_file_check(plan, source_path, show_root)
+    return finish(plan)
 
 
 def plan_file_flat(
@@ -375,8 +443,18 @@ def plan_file_flat(
     show_root: Path,
     *,
     parse_filename_as: str | None = None,
+    reserved: set[str] | None = None,
+    resolve: bool = True,
 ) -> FilePlan:
     """Plan a file for flat intake: union spec validation; copy to Media/_INCOMING."""
+    if reserved is None:
+        reserved = set()
+
+    def finish(plan: FilePlan) -> FilePlan:
+        if not resolve:
+            return plan
+        return _finish_plan(plan, show_root, reserved)
+
     filename = source_path.name
     parse_name = parse_filename_as or filename
     parsed = parse_filename(parse_name, config)
@@ -387,7 +465,7 @@ def plan_file_flat(
     failures: list[str] = []
 
     if not config.screens:
-        return FilePlan(
+        return finish(FilePlan(
             source_path=source_path,
             parsed=parsed,
             specs=None,
@@ -395,7 +473,7 @@ def plan_file_flat(
             destination_path=review_path,
             action=Action.ROUTE_TO_REVIEW,
             failures=["Flat intake requires at least one screen in config"],
-        )
+        ))
 
     _validate_delivery_extension(
         source_path, config, warnings, failures, flat_mode=True,
@@ -405,7 +483,7 @@ def plan_file_flat(
     specs = probe_file(source_path, config)
     if not specs.probe_succeeded:
         failures.append(f"Could not read file metadata: {specs.probe_error}")
-        return FilePlan(
+        return finish(FilePlan(
             source_path=source_path,
             parsed=parsed,
             specs=specs,
@@ -413,7 +491,7 @@ def plan_file_flat(
             destination_path=review_path,
             action=Action.ROUTE_TO_REVIEW,
             failures=failures,
-        )
+        ))
 
     validate_file_specs_flat(specs, config, warnings, failures)
 
@@ -435,7 +513,7 @@ def plan_file_flat(
         warnings=warnings,
         failures=failures,
     )
-    return _apply_existing_file_check(plan, source_path, show_root)
+    return finish(plan)
 
 
 def plan_image_sequence(
@@ -444,8 +522,11 @@ def plan_image_sequence(
     show_root: Path,
     *,
     flat: bool,
+    reserved: set[str] | None = None,
 ) -> FilePlan:
     """Plan a numbered image sequence as one logical asset (validate once, copy all frames)."""
+    if reserved is None:
+        reserved = set()
     representative = sequence_paths[0]
     logical_name = strip_sequence_frame_suffix(representative.name)
     if flat:
@@ -454,6 +535,8 @@ def plan_image_sequence(
             config,
             show_root,
             parse_filename_as=logical_name,
+            reserved=reserved,
+            resolve=False,
         )
     else:
         plan = plan_file(
@@ -461,13 +544,15 @@ def plan_image_sequence(
             config,
             show_root,
             parse_filename_as=logical_name,
+            reserved=reserved,
+            resolve=False,
         )
     plan.sequence_paths = list(sequence_paths)
     plan.media_kind = "image_sequence"
     if plan.specs is not None:
         plan.specs.media_kind = "image_sequence"
     plan.infos.insert(0, f"Image sequence: {len(sequence_paths)} frames")
-    return plan
+    return _finish_plan(plan, show_root, reserved)
 
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -486,27 +571,36 @@ def build_intake_plan(
     """
     if is_flat_intake(config) and not config.screens:
         raise ValueError("Flat intake requires at least one screen in config")
+    scan_error = resolution_scan_error(config)
+    if scan_error:
+        raise ValueError(scan_error)
 
     ensure_media_structure(show_root, config)
     files = walk_source(source)
     sequences, singletons = partition_image_sequences(files, config)
     flat = is_flat_intake(config)
     plans: list[FilePlan] = []
+    reserved: set[str] = set()
     logical_total = len(sequences) + len(singletons)
     index = 0
     for sequence_paths in sequences:
         index += 1
-        plans.append(plan_image_sequence(sequence_paths, config, show_root, flat=flat))
+        plans.append(
+            plan_image_sequence(
+                sequence_paths, config, show_root, flat=flat, reserved=reserved,
+            )
+        )
         if progress is not None:
             progress(index, logical_total, sequence_paths[0].name)
     for file_path in singletons:
         index += 1
         if flat:
-            plans.append(plan_file_flat(file_path, config, show_root))
+            plans.append(plan_file_flat(file_path, config, show_root, reserved=reserved))
         else:
-            plans.append(plan_file(file_path, config, show_root))
+            plans.append(plan_file(file_path, config, show_root, reserved=reserved))
         if progress is not None:
             progress(index, logical_total, file_path.name)
+    _reroute_duplicate_names(plans, source, show_root, reserved)
     if not flat:
         plans = detect_version_conflicts(plans, show_root, config)
     stale = detect_stale_folders(show_root, config)
@@ -638,18 +732,59 @@ _COPY_PROGRESS_INTERVAL_SEC = 0.12
 _COPY_CHUNK_SIZE = 8 * 1024 * 1024
 
 
+def _hash_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(_COPY_CHUNK_SIZE)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def files_match(source: Path, destination: Path) -> Match:
+    """Compare two files. Hash only when sizes match and modified times differ."""
+    src_stat = source.stat()
+    dest_stat = destination.stat()
+    if src_stat.st_size != dest_stat.st_size:
+        return Match.DIFFERENT
+    times_close = abs(src_stat.st_mtime_ns - dest_stat.st_mtime_ns) <= _MTIME_TOLERANCE_NS
+    if times_close and not HASH_ALWAYS_WHEN_SIZE_EQUAL:
+        return Match.QUICK_IDENTICAL
+    if _hash_file(source) == _hash_file(destination):
+        return Match.HASH_IDENTICAL
+    return Match.DIFFERENT
+
+
+def _publish_no_clobber(tmp_path: Path, destination: Path, *, overwrite: bool) -> None:
+    """Move tmp onto destination. Refuse to replace an existing file unless asked."""
+    if overwrite:
+        os.replace(tmp_path, destination)
+        return
+    if os.name == "nt":
+        os.rename(tmp_path, destination)
+        return
+    try:
+        os.link(tmp_path, destination)
+    except FileExistsError:
+        raise
+    os.unlink(tmp_path)
+
+
 def atomic_copy(
     source: Path,
     destination: Path,
     *,
     progress: CopyByteProgressCallback | None = None,
-) -> bool:
-    """Copy source → destination atomically via a .tmp intermediate.
+    overwrite: bool = False,
+) -> CopyOutcome:
+    """Copy source → destination via a unique same-folder part file.
 
-    progress(bytes_copied, bytes_total) is called during the transfer (throttled).
-    Returns True on success, False on failure (temp file cleaned up on failure).
+    The final move refuses to overwrite unless overwrite is set. Nothing in
+    this release sets it. progress(bytes_copied, bytes_total) is throttled.
     """
-    tmp_path = destination.parent / (destination.name + ".tmp")
+    tmp_path = destination.parent / f"{destination.name}.{secrets.token_hex(4)}.smit-part"
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
         total_bytes = _path_size(source)
@@ -678,15 +813,23 @@ def atomic_copy(
 
         _report(force=True)
         shutil.copystat(source, tmp_path)
-        tmp_path.replace(destination)
-        return True
+        _publish_no_clobber(tmp_path, destination, overwrite=overwrite)
+        return CopyOutcome(ok=True)
     except Exception as exc:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
-        print_error(f"Copy failed: {exc}")
-        return False
+        reason = describe_copy_error(exc)
+        winerror = getattr(exc, "winerror", None)
+        logger.exception(
+            "Copy failed source=%s destination=%s errno=%s winerror=%s",
+            source,
+            destination,
+            getattr(exc, "errno", None),
+            winerror,
+        )
+        return CopyOutcome(ok=False, reason=reason, detail=f"{type(exc).__name__}: {exc}")
 
 
 @dataclass
@@ -699,6 +842,7 @@ class CopyProgressEvent:
     bytes_total: int = 0
     job_bytes_copied: int = 0
     job_bytes_total: int = 0
+    message: str | None = None
 
 
 ExecuteProgressCallback = Callable[[CopyProgressEvent], None]
@@ -709,124 +853,25 @@ def execute_plan(
     show_root: Path,
     *,
     progress: ExecuteProgressCallback | None = None,
+    who: str = "GUI",
 ) -> ExecutionResult:
     """Execute the file plan: copy, skip, or route to review. Returns a summary.
 
-    progress(current, total, filename, status) is called after each actionable file,
-    where status is ``done``, ``failed``, or ``skipped``. During each file copy,
-    status ``copying`` events include byte counts for the file and overall job.
+    Copies exactly the destinations chosen at scan time. A second copy into the
+    same show is rejected. A destination that appeared after the scan is left
+    untouched.
     """
-    result = ExecutionResult()
+    from modules.intake_lock import show_intake_lock
 
-    # Clean up any leftover .tmp files from a previous interrupted run
-    media_dir = show_root / "Media"
-    if media_dir.exists():
-        for tmp_file in media_dir.rglob("*.tmp"):
-            try:
-                tmp_file.unlink()
-            except OSError:
-                pass
-
-    actionable = [p for p in plans if p.action != Action.SKIP_IDENTICAL]
-    file_total = sum(len(_source_paths_for_plan(p)) for p in actionable)
-    job_bytes_total = sum(
-        _path_size(path)
-        for plan in actionable
-        for path in _source_paths_for_plan(plan)
-    )
-    files_done = 0
-    job_bytes_copied = 0
-
-    def _emit(event: CopyProgressEvent) -> None:
-        if progress is not None:
-            progress(event)
-
-    for plan in plans:
-        if plan.action == Action.SKIP_IDENTICAL:
-            for src in _source_paths_for_plan(plan):
-                result.skipped.append(plan.destination_path.parent / src.name)
-            _emit(
-                CopyProgressEvent(
-                    files_done=files_done,
-                    files_total=file_total,
-                    filename=plan.source_path.name,
-                    status="skipped",
-                    job_bytes_copied=job_bytes_copied,
-                    job_bytes_total=job_bytes_total,
-                )
-            )
-            continue
-
-        sources = _source_paths_for_plan(plan)
-        label = plan.source_path.name
-        if len(sources) > 1:
-            label = f"{label} ({len(sources)} frames)"
-        size_str = format_filesize(_plan_total_bytes(plan))
-        print(f"  Copying {label} ({size_str})...", end=" ", flush=True)
-
-        copy_ok = True
-        for src in sources:
-            file_bytes = _path_size(src)
-
-            def _on_bytes(copied: int, total: int) -> None:
-                _emit(
-                    CopyProgressEvent(
-                        files_done=files_done,
-                        files_total=file_total,
-                        filename=src.name,
-                        status="copying",
-                        bytes_copied=copied,
-                        bytes_total=total,
-                        job_bytes_copied=job_bytes_copied + copied,
-                        job_bytes_total=job_bytes_total,
-                    )
-                )
-
-            dest = plan.destination_path.parent / src.name
-            if not atomic_copy(src, dest, progress=_on_bytes):
-                copy_ok = False
-                result.copy_failures.append((src, "copy error"))
-                _emit(
-                    CopyProgressEvent(
-                        files_done=files_done,
-                        files_total=file_total,
-                        filename=src.name,
-                        status="failed",
-                        bytes_copied=0,
-                        bytes_total=file_bytes,
-                        job_bytes_copied=job_bytes_copied,
-                        job_bytes_total=job_bytes_total,
-                    )
-                )
-                break
-
-            files_done += 1
-            job_bytes_copied += file_bytes
-            _emit(
-                CopyProgressEvent(
-                    files_done=files_done,
-                    files_total=file_total,
-                    filename=src.name,
-                    status="done",
-                    bytes_copied=file_bytes,
-                    bytes_total=file_bytes,
-                    job_bytes_copied=job_bytes_copied,
-                    job_bytes_total=job_bytes_total,
-                )
-            )
-
-        if copy_ok:
-            print(f"{Fore.GREEN}done{Style.RESET_ALL}")
-            for src in sources:
-                dest = plan.destination_path.parent / src.name
-                if plan.action == Action.ROUTE_TO_REVIEW:
-                    result.routed_to_review.append(dest)
-                else:
-                    result.copied.append(dest)
-        else:
-            print(f"{Fore.RED}FAILED{Style.RESET_ALL}")
-
-    return result
+    with show_intake_lock(show_root, who):
+        preflight_failures = preflight_plans(plans, show_root)
+        _cleanup_own_temp_files(plans)
+        return _copy_planned_items(
+            plans,
+            show_root,
+            preflight_failures,
+            progress=progress,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -908,8 +953,10 @@ def write_intake_log(
             Action.SKIP_IDENTICAL:    "SKIP",
         }[plan.action]
         size_str = format_filesize(_plan_total_bytes(plan))
-        rel_dest = plan.destination_path.relative_to(show_root / "Media")
-        lines.append(f"  [{action_label:16s}] {plan.source_path.name:50s} ({size_str:>8s})  ->  Media\\{rel_dest.parent.name}\\")
+        lines.append(
+            f"  [{action_label:16s}] {plan.source_path.name:50s} ({size_str:>8s})  "
+            f"->  {_media_dest_label(plan.destination_path, show_root)}"
+        )
         for info in plan.infos:
             lines.append(f"                       INFO: {info}")
         for w in plan.warnings:
@@ -934,7 +981,13 @@ def write_intake_log(
         for p in result.skipped:
             lines.append(f"  SKIP    {p.name}")
         for src, reason in result.copy_failures:
-            lines.append(f"  FAILED  {src.name}  ({reason})")
+            lines.append(f"  FAILED  {src.name} — {reason}")
+        if result.copy_failures:
+            from modules.logsetup import log_file_path
+
+            detail_log = log_file_path()
+            if detail_log is not None:
+                lines.append(f"  Details: {detail_log}")
         lines.append("")
 
     lines += [
@@ -1003,7 +1056,11 @@ def run_intake(show_root: Path, config: ShowConfig) -> None:
         print_info("Intake aborted. No files were copied.")
         return
 
-    result = execute_plan(plans, show_root)
+    try:
+        result = execute_plan(plans, show_root, who="CLI")
+    except (IntakeBusyError, PlanRejected) as exc:
+        print_error(str(exc))
+        return
     print_blank()
 
     log_path = write_intake_log(show_root, plans, stale, result, source, config, proceeded=True)
@@ -1036,55 +1093,629 @@ def _flat_dest_folder(show_root: Path) -> Path:
     return show_root / "Media" / FLAT_INTAKE_FOLDER
 
 
-def _unique_review_path(dest: Path) -> Path:
-    """Return dest unchanged if it doesn't exist, else append _2/_3/... until clear."""
-    if not dest.exists():
+def _dest_key(path: Path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _same_folder(left: Path, right: Path) -> bool:
+    return _dest_key(left) == _dest_key(right)
+
+
+def _path_is_free(path: Path, reserved: set[str]) -> bool:
+    return not path.exists() and _dest_key(path) not in reserved
+
+
+def _unique_review_path(dest: Path, reserved: set[str] | None = None) -> Path:
+    """Return dest if it is free, else append _2/_3/... until a free name is found."""
+    taken = reserved if reserved is not None else set()
+    if _path_is_free(dest, taken):
         return dest
     stem, suffix, parent = dest.stem, dest.suffix, dest.parent
     counter = 2
     while True:
         candidate = parent / f"{stem}_{counter}{suffix}"
-        if not candidate.exists():
+        if _path_is_free(candidate, taken):
             return candidate
         counter += 1
 
 
-def _apply_existing_file_check(plan: FilePlan, source_path: Path, show_root: Path) -> FilePlan:
-    """Prevent overwrites: skip identical screen-folder files; rename _REVIEW duplicates."""
+def _sequence_renamed_name(filename: str, number: int) -> str:
+    """Insert _N before the frame digits so the frames stay one sequence."""
+    path = Path(filename)
+    match = _SEQUENCE_FRAME_RE.match(path.stem)
+    if not match:
+        return f"{path.stem}_{number}{path.suffix}"
+    return f"{match.group(1)}_{number}_{match.group(2)}{path.suffix}"
+
+
+def _record_source_sigs(plan: FilePlan) -> None:
+    sigs: dict[str, tuple[int, int] | None] = {}
+    for src in _source_paths_for_plan(plan):
+        try:
+            stat = src.stat()
+            sigs[str(src)] = (stat.st_size, stat.st_mtime_ns)
+        except OSError:
+            sigs[str(src)] = None
+    plan.source_sigs = sigs
+
+
+def _claim_item(
+    plan: FilePlan,
+    source: Path,
+    destination: Path,
+    reserved: set[str],
+    *,
+    skip: bool,
+    note: str | None = None,
+) -> None:
+    plan.copy_items.append(CopyItem(source, destination, skip=skip, note=note))
+    reserved.add(_dest_key(destination))
+
+
+def _identical_note(folder_name: str, match: Match) -> str:
+    if match is Match.HASH_IDENTICAL:
+        return f"Already in {folder_name} and identical (checked by content)."
+    return f"Already in {folder_name} and identical (same size and modified time)."
+
+
+def _review_rename_warning(existing_name: str, new_name: str, *, same_size: bool) -> str:
+    if same_size:
+        return (
+            f'A file named "{existing_name}" is already in _REVIEW with the same size, '
+            f'but the contents are different. This one will be saved as "{new_name}". '
+            "Nothing is overwritten."
+        )
+    return (
+        f'A different file named "{existing_name}" is already in _REVIEW. '
+        f'This one will be saved as "{new_name}". Nothing is overwritten.'
+    )
+
+
+def _screen_conflict_failure(
+    folder_name: str,
+    existing_name: str,
+    new_name: str,
+    *,
+    same_size: bool,
+) -> str:
+    if same_size:
+        return (
+            f'{folder_name} already has a file with this name and the same size, '
+            f'but the contents are different. Sent to _REVIEW as "{new_name}" '
+            "so nothing is overwritten."
+        )
+    return (
+        f'{folder_name} already has "{existing_name}" with different contents. '
+        f'This delivery goes to _REVIEW as "{new_name}"; the file in {folder_name} is untouched.'
+    )
+
+
+def _apply_existing_file_check(
+    plan: FilePlan,
+    source_path: Path,
+    show_root: Path,
+    reserved: set[str] | None = None,
+) -> FilePlan:
+    """Prevent overwrites. Name kept so older call sites stay valid."""
+    if reserved is None:
+        reserved = set()
+    return _resolve_destination(plan, show_root, reserved)
+
+
+def _finish_plan(plan: FilePlan, show_root: Path, reserved: set[str]) -> FilePlan:
+    _record_source_sigs(plan)
+    if len(plan.sequence_paths) >= 2:
+        return _resolve_sequence(plan, show_root, reserved)
+    return _resolve_destination(plan, show_root, reserved)
+
+
+def _resolve_destination(plan: FilePlan, show_root: Path, reserved: set[str]) -> FilePlan:
+    """Choose the final destination for a single file and record a copy item."""
     if plan.specs and not plan.sequence_paths:
         plan.media_kind = plan.specs.media_kind
-
+    plan.copy_items = []
+    source = plan.source_path
     dest = plan.destination_path
     review_dir = show_root / "Media" / "_REVIEW"
+    going_to_review = _same_folder(dest.parent, review_dir)
 
-    # Files going to _REVIEW: skip if identical, rename if same name but different size
-    if dest.parent == review_dir:
-        if not dest.exists():
-            return plan
-        src_size  = source_path.stat().st_size
-        dest_size = dest.stat().st_size
-        if src_size == dest_size:
-            plan.action = Action.SKIP_IDENTICAL
-        else:
-            plan.destination_path = _unique_review_path(dest)
-            plan.warnings.append(f"Renamed to avoid overwrite: {plan.destination_path.name}")
+    if not dest.exists() and _dest_key(dest) in reserved:
+        # Another file in this delivery already claimed the name. Leave both
+        # pointing here so the duplicate pass can send every copy to _REVIEW.
+        plan.copy_items = [CopyItem(source, dest, skip=False)]
         return plan
 
-    # Files going to screen folders: skip identical, re-route conflicts to _REVIEW
     if not dest.exists():
+        plan.destination_path = dest
+        _claim_item(plan, source, dest, reserved, skip=False)
         return plan
 
-    src_size  = source_path.stat().st_size
-    dest_size = dest.stat().st_size
-
-    if src_size == dest_size:
+    match = files_match(source, dest)
+    if match is not Match.DIFFERENT:
         plan.action = Action.SKIP_IDENTICAL
-    else:
-        plan.action = Action.ROUTE_TO_REVIEW
-        plan.destination_path = _unique_review_path(review_dir / source_path.name)
-        plan.failures.append("Name conflict: file already exists with different size")
+        plan.infos.append(_identical_note(dest.parent.name, match))
+        plan.destination_path = dest
+        _claim_item(plan, source, dest, reserved, skip=True)
+        return plan
 
+    same_size = source.stat().st_size == dest.stat().st_size
+    if going_to_review:
+        renamed = _unique_review_path(dest, reserved)
+        plan.destination_path = renamed
+        plan.warnings.append(
+            _review_rename_warning(dest.name, renamed.name, same_size=same_size)
+        )
+        _claim_item(plan, source, renamed, reserved, skip=False)
+        return plan
+
+    renamed = _unique_review_path(review_dir / source.name, reserved)
+    plan.action = Action.ROUTE_TO_REVIEW
+    plan.destination_path = renamed
+    plan.failures.append(
+        _screen_conflict_failure(
+            dest.parent.name,
+            dest.name,
+            renamed.name,
+            same_size=same_size,
+        )
+    )
+    _claim_item(plan, source, renamed, reserved, skip=False)
     return plan
+
+
+def _sequence_destination_names(
+    frame_names: list[str],
+    folder: Path,
+    reserved: set[str],
+    *,
+    force_review_rename: bool,
+) -> list[Path]:
+    """Pick one shared suffix so every frame of a sequence lands together."""
+    original = [folder / name for name in frame_names]
+    if not force_review_rename and all(_path_is_free(path, reserved) for path in original):
+        return original
+    number = 2
+    while number < 10000:
+        renamed = [folder / _sequence_renamed_name(name, number) for name in frame_names]
+        if all(_path_is_free(path, reserved) for path in renamed):
+            return renamed
+        number += 1
+    raise RuntimeError("Could not find a free name for this image sequence")
+
+
+def _resolve_sequence(plan: FilePlan, show_root: Path, reserved: set[str]) -> FilePlan:
+    """One decision for every frame. A single different frame renames the whole sequence."""
+    plan.copy_items = []
+    frames = list(plan.sequence_paths)
+    intended_dir = plan.destination_path.parent
+    review_dir = show_root / "Media" / "_REVIEW"
+    comparisons: list[tuple[Path, Path, Match | None]] = []
+    any_different = False
+    any_missing = False
+    any_hash = False
+    for frame in frames:
+        dest = intended_dir / frame.name
+        if not dest.exists():
+            comparisons.append((frame, dest, None))
+            any_missing = True
+            continue
+        match = files_match(frame, dest)
+        comparisons.append((frame, dest, match))
+        if match is Match.DIFFERENT:
+            any_different = True
+        elif match is Match.HASH_IDENTICAL:
+            any_hash = True
+
+    if any_different:
+        same_size = False
+        existing_name = frames[0].name
+        for frame, dest, match in comparisons:
+            if match is Match.DIFFERENT:
+                existing_name = dest.name
+                try:
+                    same_size = frame.stat().st_size == dest.stat().st_size
+                except OSError:
+                    same_size = False
+                break
+        destinations = _sequence_destination_names(
+            [frame.name for frame in frames],
+            review_dir,
+            reserved,
+            force_review_rename=True,
+        )
+        plan.action = Action.ROUTE_TO_REVIEW
+        plan.destination_path = destinations[0]
+        going_to_review = _same_folder(intended_dir, review_dir)
+        if going_to_review:
+            plan.warnings.append(
+                _review_rename_warning(existing_name, destinations[0].name, same_size=same_size)
+            )
+        else:
+            plan.failures.append(
+                _screen_conflict_failure(
+                    intended_dir.name,
+                    existing_name,
+                    destinations[0].name,
+                    same_size=same_size,
+                )
+            )
+        for frame, dest in zip(frames, destinations):
+            _claim_item(plan, frame, dest, reserved, skip=False)
+        return plan
+
+    if not any_missing:
+        plan.action = Action.SKIP_IDENTICAL
+        folder_name = intended_dir.name
+        kind = Match.HASH_IDENTICAL if any_hash else Match.QUICK_IDENTICAL
+        plan.infos.append(_identical_note(folder_name, kind))
+        plan.destination_path = comparisons[0][1]
+        for frame, dest, _match in comparisons:
+            _claim_item(plan, frame, dest, reserved, skip=True)
+        return plan
+
+    present = sum(1 for _frame, _dest, match in comparisons if match is not None)
+    copying = len(frames) - present
+    if present:
+        plan.infos.append(
+            f"{present} of {len(frames)} frames already present and identical; "
+            f"copying the other {copying}"
+        )
+    plan.destination_path = comparisons[0][1]
+    for frame, dest, match in comparisons:
+        _claim_item(plan, frame, dest, reserved, skip=match is not None)
+    return plan
+
+
+def _location_label(path: Path, source_root: Path) -> str:
+    try:
+        relative = path.parent.resolve().relative_to(source_root.resolve())
+    except ValueError:
+        relative = path.parent
+    text = str(relative)
+    if text == ".":
+        return "the delivery folder"
+    return text.replace("/", "\\") + "\\"
+
+
+def _reroute_duplicate_names(
+    plans: list[FilePlan],
+    source_root: Path,
+    show_root: Path,
+    reserved: set[str],
+) -> None:
+    """Send every copy of a repeated destination to _REVIEW. None of them wins."""
+    groups: dict[str, list[FilePlan]] = {}
+    for plan in plans:
+        if plan.action == Action.SKIP_IDENTICAL:
+            continue
+        seen_in_plan: set[str] = set()
+        for item in plan.copy_items:
+            if item.skip:
+                continue
+            key = _dest_key(item.destination)
+            if key in seen_in_plan:
+                continue
+            seen_in_plan.add(key)
+            groups.setdefault(key, [])
+            if plan not in groups[key]:
+                groups[key].append(plan)
+
+    duplicate_groups = [members for members in groups.values() if len(members) >= 2]
+    if not duplicate_groups:
+        return
+
+    duplicate_ids = {id(plan) for members in duplicate_groups for plan in members}
+    ordered = [plan for plan in plans if id(plan) in duplicate_ids]
+    for plan in ordered:
+        for item in plan.copy_items:
+            reserved.discard(_dest_key(item.destination))
+        plan.copy_items = []
+
+    # A message may name only the other folders that share THIS filename.
+    siblings: dict[int, list[FilePlan]] = {}
+    for members in duplicate_groups:
+        for plan in members:
+            bucket = siblings.setdefault(id(plan), [])
+            seen = {id(other) for other in bucket}
+            for other in members:
+                if other is plan or id(other) in seen:
+                    continue
+                seen.add(id(other))
+                bucket.append(other)
+
+    review_dir = show_root / "Media" / "_REVIEW"
+    for plan in ordered:
+        others = [
+            _location_label(other.source_path, source_root)
+            for other in siblings.get(id(plan), [])
+        ]
+        # Keep the first mention of each folder, in plan order.
+        unique_others: list[str] = []
+        for label in others:
+            if label not in unique_others:
+                unique_others.append(label)
+        also = ", ".join(unique_others)
+        filename = plan.source_path.name
+        plan.failures.append(
+            f'Duplicate filename in this delivery: "{filename}" also appears in {also}. '
+            "All copies were sent to _REVIEW so nothing is overwritten. "
+            "Decide which one to keep."
+        )
+        plan.action = Action.ROUTE_TO_REVIEW
+        plan.warnings = [
+            warning for warning in plan.warnings if not warning.startswith("A different file named")
+            and "already in _REVIEW" not in warning
+        ]
+        if len(plan.sequence_paths) >= 2:
+            destinations = _sequence_destination_names(
+                [frame.name for frame in plan.sequence_paths],
+                review_dir,
+                reserved,
+                force_review_rename=False,
+            )
+            plan.destination_path = destinations[0]
+            for frame, dest in zip(plan.sequence_paths, destinations):
+                _claim_item(plan, frame, dest, reserved, skip=False)
+        else:
+            dest = _unique_review_path(review_dir / plan.source_path.name, reserved)
+            plan.destination_path = dest
+            _claim_item(plan, plan.source_path, dest, reserved, skip=False)
+
+
+def _media_dest_label(destination: Path, show_root: Path) -> str:
+    media = show_root / "Media"
+    try:
+        relative = destination.resolve().relative_to(media.resolve())
+    except (ValueError, OSError):
+        return str(destination.parent)
+    parent = relative.parent.name if str(relative.parent) not in ("", ".") else destination.parent.name
+    return f"Media\\{parent}\\"
+
+
+_LEGACY_TEMP_EXTENSIONS = {
+    ".mov", ".mp4", ".mxf", ".avi", ".mkv", ".wmv", ".mpg", ".mpeg",
+    ".jpg", ".jpeg", ".png", ".tga", ".tif", ".tiff", ".exr",
+}
+
+
+def _is_our_temp_file(path: Path) -> bool:
+    name = path.name
+    if name.endswith(".smit-part"):
+        return True
+    if not name.endswith(".tmp"):
+        return False
+    stem = name[: -len(".tmp")]
+    return Path(stem).suffix.lower() in _LEGACY_TEMP_EXTENSIONS
+
+
+def _cleanup_own_temp_files(plans: list[FilePlan]) -> None:
+    """Delete only our part files in folders this run will write to."""
+    folders: set[Path] = set()
+    for plan in plans:
+        ensure_copy_items(plan)
+        for item in plan.copy_items:
+            folders.add(item.destination.parent)
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        for entry in folder.iterdir():
+            if entry.is_file() and _is_our_temp_file(entry):
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+
+
+def ensure_copy_items(plan: FilePlan) -> list[CopyItem]:
+    """Fill copy_items when a plan was built without them."""
+    if plan.copy_items:
+        return plan.copy_items
+    sources = _source_paths_for_plan(plan)
+    skip = plan.action == Action.SKIP_IDENTICAL
+    if len(sources) <= 1:
+        plan.copy_items = [CopyItem(sources[0], plan.destination_path, skip=skip)]
+        return plan.copy_items
+    parent = plan.destination_path.parent
+    if plan.destination_path.name == plan.source_path.name:
+        plan.copy_items = [CopyItem(src, parent / src.name, skip=skip) for src in sources]
+    else:
+        plan.copy_items = [CopyItem(src, plan.destination_path, skip=skip) for src in sources]
+    return plan.copy_items
+
+
+def _is_inside_media(destination: Path, media: Path) -> bool:
+    try:
+        relative = destination.resolve().relative_to(media)
+    except (ValueError, OSError):
+        return False
+    return str(relative) not in ("", ".")
+
+
+def preflight_plans(plans: list[FilePlan], show_root: Path) -> dict[int, str]:
+    """Refuse destinations outside Media. Per-plan problems are returned, not raised.
+
+    A plan in the returned map must not be copied. The rest of the delivery continues.
+    """
+    media = (show_root / "Media").resolve()
+    for plan in plans:
+        ensure_copy_items(plan)
+        for item in plan.copy_items:
+            if not _is_inside_media(item.destination, media):
+                raise PlanRejected(
+                    "This plan points outside the show's Media folder and was refused."
+                )
+    failed: dict[int, str] = {}
+    for plan in plans:
+        reason = _plan_state_problem(plan)
+        if reason:
+            failed[id(plan)] = reason
+    return failed
+
+
+def _plan_state_problem(plan: FilePlan) -> str | None:
+    for src in _source_paths_for_plan(plan):
+        signature = plan.source_sigs.get(str(src))
+        try:
+            stat = src.stat()
+        except OSError:
+            return (
+                "The source file disappeared (is it still syncing?). "
+                "It was not copied. Run the scan again."
+            )
+        if signature is None or (stat.st_size, stat.st_mtime_ns) != signature:
+            return (
+                "This file changed after the scan — it may still be syncing. "
+                "It was not copied. Run the scan again."
+            )
+    for item in plan.copy_items:
+        exists = item.destination.exists()
+        if item.skip:
+            if not exists or files_match(item.source, item.destination) is Match.DIFFERENT:
+                return (
+                    "The destination changed after the scan, so nothing was overwritten. "
+                    "Run the scan again."
+                )
+            continue
+        if exists:
+            return (
+                f"A file with this name appeared in {item.destination.parent.name} after the scan, "
+                "so it was not copied. Nothing was overwritten. Run the scan again."
+            )
+    return None
+
+
+def _copy_planned_items(
+    plans: list[FilePlan],
+    show_root: Path,
+    preflight_failures: dict[int, str],
+    *,
+    progress: ExecuteProgressCallback | None,
+) -> ExecutionResult:
+    del show_root
+    result = ExecutionResult()
+
+    def _emit(event: CopyProgressEvent) -> None:
+        if progress is not None:
+            progress(event)
+
+    work: list[tuple[FilePlan, CopyItem]] = []
+    for plan in plans:
+        ensure_copy_items(plan)
+        if id(plan) in preflight_failures:
+            continue
+        for item in plan.copy_items:
+            if not item.skip:
+                work.append((plan, item))
+    file_total = len(work)
+    job_bytes_total = sum(_path_size(item.source) for _plan, item in work)
+    files_done = 0
+    job_bytes_copied = 0
+
+    for plan in plans:
+        if id(plan) in preflight_failures:
+            reason = preflight_failures[id(plan)]
+            representative = plan.source_path
+            result.copy_failures.append((representative, reason))
+            for item in plan.copy_items:
+                result.items.append(
+                    ItemOutcome(item.source, item.destination, "failed", reason)
+                )
+            _emit(
+                CopyProgressEvent(
+                    files_done=files_done,
+                    files_total=file_total,
+                    filename=representative.name,
+                    status="failed",
+                    message=reason,
+                    job_bytes_copied=job_bytes_copied,
+                    job_bytes_total=job_bytes_total,
+                )
+            )
+            print(f"  {representative.name} ... {Fore.RED}FAILED{Style.RESET_ALL} — {reason}")
+            continue
+
+        for item in plan.copy_items:
+            if item.skip:
+                result.skipped.append(item.destination)
+                result.items.append(
+                    ItemOutcome(item.source, item.destination, "skipped", item.note)
+                )
+                _emit(
+                    CopyProgressEvent(
+                        files_done=files_done,
+                        files_total=file_total,
+                        filename=item.source.name,
+                        status="skipped",
+                        job_bytes_copied=job_bytes_copied,
+                        job_bytes_total=job_bytes_total,
+                    )
+                )
+                continue
+
+            file_bytes = _path_size(item.source)
+
+            def _on_bytes(copied: int, total: int, *, _item: CopyItem = item) -> None:
+                _emit(
+                    CopyProgressEvent(
+                        files_done=files_done,
+                        files_total=file_total,
+                        filename=_item.source.name,
+                        status="copying",
+                        bytes_copied=copied,
+                        bytes_total=total,
+                        job_bytes_copied=job_bytes_copied + copied,
+                        job_bytes_total=job_bytes_total,
+                    )
+                )
+
+            print(f"  Copying {item.source.name}...", end=" ", flush=True)
+            outcome = atomic_copy(item.source, item.destination, progress=_on_bytes)
+            if not outcome:
+                reason = outcome.reason or "The copy did not finish. Details are in the log."
+                result.copy_failures.append((item.source, reason))
+                result.items.append(
+                    ItemOutcome(item.source, item.destination, "failed", reason)
+                )
+                _emit(
+                    CopyProgressEvent(
+                        files_done=files_done,
+                        files_total=file_total,
+                        filename=item.source.name,
+                        status="failed",
+                        message=reason,
+                        bytes_copied=0,
+                        bytes_total=file_bytes,
+                        job_bytes_copied=job_bytes_copied,
+                        job_bytes_total=job_bytes_total,
+                    )
+                )
+                print(f"{Fore.RED}FAILED{Style.RESET_ALL} — {reason}")
+                continue
+
+            files_done += 1
+            job_bytes_copied += file_bytes
+            if plan.action == Action.ROUTE_TO_REVIEW:
+                result.routed_to_review.append(item.destination)
+                item_outcome = "routed_to_review"
+            else:
+                result.copied.append(item.destination)
+                item_outcome = "copied"
+            result.items.append(ItemOutcome(item.source, item.destination, item_outcome))
+            _emit(
+                CopyProgressEvent(
+                    files_done=files_done,
+                    files_total=file_total,
+                    filename=item.source.name,
+                    status="done",
+                    bytes_copied=file_bytes,
+                    bytes_total=file_bytes,
+                    job_bytes_copied=job_bytes_copied,
+                    job_bytes_total=job_bytes_total,
+                )
+            )
+            print(f"{Fore.GREEN}done{Style.RESET_ALL}")
+
+    return result
 
 
 def _apply_validation_level(
@@ -1212,12 +1843,9 @@ def _screens_matching_resolution(
         return []
     matches: list[str] = []
     for screen in config.screens:
-        if not screen.resolution:
+        if screen.size is None:
             continue
-        try:
-            expected_w, expected_h = (int(x) for x in screen.resolution.split("x"))
-        except ValueError:
-            continue
+        expected_w, expected_h = screen.size
         if specs.width == expected_w and specs.height == expected_h:
             matches.append(screen.id)
     return matches
@@ -1387,8 +2015,8 @@ def validate_file_specs(
             expected = config.expected_specs
         else:
             expected = effective_specs_for_screen(screen_cfg, config)
-            if screen_cfg.resolution and specs.width and specs.height:
-                expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+            if screen_cfg.size and specs.width and specs.height:
+                expected_w, expected_h = screen_cfg.size
                 if specs.width != expected_w or specs.height != expected_h:
                     _apply(
                         strictness["resolution"],
@@ -1403,8 +2031,8 @@ def validate_file_specs(
                 expected = config.expected_specs
             else:
                 expected = effective_specs_for_screen(screen_cfg, config)
-                if screen_cfg.resolution and specs.width and specs.height:
-                    expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+                if screen_cfg.size and specs.width and specs.height:
+                    expected_w, expected_h = screen_cfg.size
                     if specs.width != expected_w or specs.height != expected_h:
                         _apply(
                             strictness["resolution"],
@@ -1414,10 +2042,9 @@ def validate_file_specs(
             expected = config.expected_specs
             if specs.width and specs.height:
                 match = any(
-                    s.resolution and int(s.resolution.split("x")[0]) == specs.width
-                    and int(s.resolution.split("x")[1]) == specs.height
+                    s.size == (specs.width, specs.height)
                     for s in config.screens
-                    if s.resolution
+                    if s.size
                 )
                 if not match:
                     _apply(

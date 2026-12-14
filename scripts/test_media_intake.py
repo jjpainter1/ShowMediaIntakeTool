@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -153,7 +154,8 @@ def test_flat_still_union_resolution() -> None:
 
 
 def test_sequence_helpers() -> None:
-    assert image_sequence_key(Path("SCR01_Fire_0001.tga")) == ("scr01_fire", ".tga")
+    fire = Path("SCR01_Fire_0001.tga")
+    assert image_sequence_key(fire) == (os.path.normcase(str(fire.parent)), "scr01_fire", ".tga")
     assert strip_sequence_frame_suffix("SCR01_Fire_0001.tga") == "SCR01_Fire.tga"
     assert image_sequence_key(Path("SCR01_Opening_v01_20260428.mov")) is None
     print("PASS  sequence suffix helpers")

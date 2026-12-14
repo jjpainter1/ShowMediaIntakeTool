@@ -46,6 +46,11 @@ app.include_router(system.router, prefix="/api")
 
 @app.on_event("startup")
 def _ensure_user_data() -> None:
+    from modules.logsetup import configure_logging
     from modules.paths import get_user_data_root
 
-    get_user_data_root()
+    try:
+        get_user_data_root()
+    except OSError:
+        pass
+    configure_logging()

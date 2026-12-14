@@ -4,6 +4,18 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## [Unreleased]
 
+### Fixed
+
+- A file that is already in a screen folder or in `_REVIEW` is no longer overwritten. The new copy is saved under a new name, and the file that was already there is left as it was. This includes files that failed a probe and image sequences.
+- A delivery is treated as already present only when the size and the modified time match. If the size matches but the time does not, the tool compares the file contents. Every frame of a sequence is checked. Frames that are already there are skipped; the missing ones are copied.
+- If the same filename shows up twice in one delivery, every copy goes to `_REVIEW` so you can decide which one to keep. The copy uses the scan the backend just made, not a plan sent back by the screen. A destination outside `Media/` is refused, and a file that changed after the scan is not copied.
+- Only one copy can run into a show at a time, whether it was started from the app or the command line. A second copy is turned away. Temporary-file cleanup only removes this tool's own part files.
+- `show_config.json` and the recent-shows list are saved by writing a complete new file and then replacing the old one. A `.bak` copy is kept. A crash in the middle of a save leaves the previous file in place.
+- A hand-edited config that is missing required strictness settings loads with the starter-template defaults, and the dashboard says so. A config that is not valid JSON, or that was saved by a different version, explains what is wrong instead of crashing.
+- When a copy fails, the screen shows a plain-language sentence. The technical detail is written to the log.
+- A duplicate-filename warning names only the other folders that contain that same filename.
+- The command-line tool prints a warning when a config loaded with default settings. If input ends at the "fix the config" prompt, it stops with a short message instead of a traceback.
+
 ---
 
 ## [2.2.1] — 2026-08-12

@@ -238,9 +238,14 @@ def save_custom_preset(preset_name: str, config_data: dict) -> Path:
         "validation_strictness": config_data.get("validation_strictness", {}),
     }
 
+    from modules.config import ConfigError
+    from modules.fsutil import atomic_write_text
+
     dest = _get_custom_presets_dir() / f"{safe_stem}.json"
     try:
-        dest.write_text(json.dumps(preset_data, indent=2), encoding="utf-8")
+        atomic_write_text(dest, json.dumps(preset_data, indent=2))
+    except ConfigError as exc:
+        raise PresetError(str(exc)) from exc
     except OSError as exc:
         raise PresetError(f"Could not write custom preset to '{dest}': {exc}") from exc
 

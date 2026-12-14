@@ -47,6 +47,46 @@ function daysVariant(days: number | null): 'default' | 'warning' | 'danger' {
   return 'default'
 }
 
+function configNotesSummary(notes: string[]): string {
+  const defaults = notes.filter((note) => note.includes('was missing'))
+  const count = defaults.length > 0 ? defaults.length : notes.length
+  const noun = count === 1 ? 'item' : 'items'
+  if (defaults.length > 0) {
+    return `This show's config was loaded with default settings for ${count} ${noun}. Open Config to review and save.`
+  }
+  return `This show's config was adjusted while loading (${count} ${noun}). Open Config to review and save.`
+}
+
+function ConfigNotesBanner({
+  notes,
+  expanded,
+  onToggle,
+  onDismiss,
+}: {
+  notes: string[]
+  expanded: boolean
+  onToggle: () => void
+  onDismiss: () => void
+}) {
+  return (
+    <Banner
+      actionLabel={expanded ? 'Hide details' : 'View details'}
+      onToggleExpand={onToggle}
+      expandedOpen={expanded}
+      onDismiss={onDismiss}
+      expanded={
+        <ul className="banner-detail-list">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      }
+    >
+      {configNotesSummary(notes)}
+    </Banner>
+  )
+}
+
 function daysLabel(days: number | null): string {
   if (days === null) {
     return '—'
@@ -83,6 +123,8 @@ export function DashboardView({
   const [multiExpanded, setMultiExpanded] = useState(false)
   const [staleExpanded, setStaleExpanded] = useState(false)
   const [deliveryModalOpen, setDeliveryModalOpen] = useState(false)
+  const [configNotesDismissed, setConfigNotesDismissed] = useState(false)
+  const [configNotesExpanded, setConfigNotesExpanded] = useState(false)
 
   useEffect(() => {
     setSelectedScreenId(null)
@@ -90,6 +132,8 @@ export function DashboardView({
     setStaleBannerDismissed(false)
     setMultiExpanded(false)
     setStaleExpanded(false)
+    setConfigNotesDismissed(false)
+    setConfigNotesExpanded(false)
   }, [show.path])
 
   const selectedScreen = selectedScreenId
@@ -186,6 +230,15 @@ export function DashboardView({
         <div className="banner banner-error" role="alert">
           {error}
         </div>
+      )}
+
+      {snapshot && !configNotesDismissed && (snapshot.config_notes?.length ?? 0) > 0 && (
+        <ConfigNotesBanner
+          notes={snapshot.config_notes ?? []}
+          expanded={configNotesExpanded}
+          onToggle={() => setConfigNotesExpanded((open) => !open)}
+          onDismiss={() => setConfigNotesDismissed(true)}
+        />
       )}
 
       {snapshot && !multiBannerDismissed && snapshot.multi_version_slugs.length > 0 && (

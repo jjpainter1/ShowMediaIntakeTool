@@ -1518,6 +1518,11 @@ code {
   font-size: 0.85rem;
 }
 
+.intake-results-list .intake-badge {
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+
 .intake-results-muted {
   color: #9a9d9f;
 }

@@ -103,11 +103,13 @@ export type DashboardSnapshot = {
 
 export class ApiError extends Error {
   status: number
+  code?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
   }
 }
 
@@ -129,22 +131,33 @@ export function formatDashboardError(err: unknown): string {
   return 'Failed to load dashboard'
 }
 
-async function parseError(response: Response): Promise<string> {
+type ParsedApiError = { message: string; code?: string }
+
+async function parseError(response: Response): Promise<ParsedApiError> {
   const text = await response.text()
   if (!text) {
-    return response.statusText
+    return { message: 'The backend sent an empty response.' }
   }
   try {
-    const body = JSON.parse(text) as { detail?: string | { msg: string }[] }
+    const body = JSON.parse(text) as {
+      detail?: string | { msg?: string; message?: string; code?: string } | { msg: string }[]
+    }
     if (typeof body.detail === 'string') {
-      return body.detail
+      return { message: body.detail }
     }
     if (Array.isArray(body.detail)) {
-      return body.detail.map((item) => item.msg).join('; ')
+      return { message: body.detail.map((item) => item.msg).join('; ') }
     }
-    return text
+    if (body.detail && typeof body.detail === 'object') {
+      const detail = body.detail
+      return {
+        message: detail.message || detail.msg || text,
+        code: detail.code,
+      }
+    }
+    return { message: text }
   } catch {
-    return text
+    return { message: text }
   }
 }
 
@@ -154,7 +167,8 @@ async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   })
   if (!response.ok) {
-    throw new ApiError(await parseError(response), response.status)
+    const parsed = await parseError(response)
+    throw new ApiError(parsed.message, response.status, parsed.code)
   }
   if (response.status === 204) {
     return undefined as T
@@ -307,8 +321,16 @@ export type IntakeScanResult = {
   show_path: string
   source_path: string
   intake_mode?: 'routed' | 'flat'
+  scan_id: string
   plans: IntakeFilePlan[]
   stale_folders: IntakeStaleFolder[]
+}
+
+export type IntakeItemOutcome = {
+  source: string
+  destination: string
+  outcome: 'copied' | 'skipped' | 'routed_to_review' | 'failed'
+  reason?: string | null
 }
 
 export type IntakeExecuteResult = {
@@ -319,8 +341,10 @@ export type IntakeExecuteResult = {
     skipped: string[]
     routed_to_review: string[]
     copy_failures: { source_path: string; reason: string }[]
+    items?: IntakeItemOutcome[]
   }
   intake_log_path: string
+  detail_log_path?: string
 }
 
 export type IntakeScanProgress = {
@@ -335,6 +359,7 @@ export type IntakeCopyProgress = IntakeScanProgress & {
   bytes_total?: number
   job_bytes_copied?: number
   job_bytes_total?: number
+  message?: string
 }
 
 export function copyProgressPercent(progress: IntakeCopyProgress): number {
@@ -355,18 +380,54 @@ function wsOrigin(): string {
   return `${protocol}//${url.host}`
 }
 
-class IntakeWebSocketError extends Error {
-  constructor(message = 'Could not connect to intake service') {
+const LOST_WHILE_COPYING =
+  'Connection to the backend was lost while copying. Files already finished are safe; the file in progress was not completed. Restart the app, scan the same folder again, and proceed to finish the delivery.'
+
+const SCAN_EXPIRED_MESSAGE =
+  'This scan is no longer available (the app restarted or it is over 4 hours old). Run the scan again.'
+
+export class IntakeWebSocketError extends Error {
+  code?: string
+  started = false
+  /** True when the server sent an error frame. That must not be run again over HTTP. */
+  serverRejected = false
+
+  constructor(
+    message = 'Could not connect to intake service',
+    options?: { code?: string; started?: boolean; serverRejected?: boolean },
+  ) {
     super(message)
     this.name = 'IntakeWebSocketError'
+    this.code = options?.code
+    this.started = options?.started ?? false
+    this.serverRejected = options?.serverRejected ?? false
   }
+}
+
+/** HTTP is only a fallback when the socket died before the server accepted the copy. */
+export function shouldFallbackToHttp(startedSeen: boolean): boolean {
+  return !startedSeen
 }
 
 const STALE_INTAKE_MESSAGE =
   'Intake API unavailable. Restart the backend: .\\scripts\\start-backend.ps1 ' +
   '(an older process may still be on port 18080 without Phase 4 routes).'
 
+function errorCode(err: unknown): string | undefined {
+  if (err instanceof ApiError || err instanceof IntakeWebSocketError) {
+    return err.code
+  }
+  return undefined
+}
+
+export function intakeErrorReturnsToFolderSelect(err: unknown): boolean {
+  return errorCode(err) === 'scan_expired'
+}
+
 export function formatIntakeError(err: unknown): string {
+  if (errorCode(err) === 'scan_expired') {
+    return SCAN_EXPIRED_MESSAGE
+  }
   if (err instanceof ApiError) {
     if (err.status === 404) {
       return STALE_INTAKE_MESSAGE
@@ -390,6 +451,7 @@ function intakeWebSocket<TComplete>(
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${wsOrigin()}${path}`)
     let settled = false
+    let startedSeen = false
 
     const fail = (err: Error) => {
       if (settled) {
@@ -413,8 +475,19 @@ function intakeWebSocket<TComplete>(
         return
       }
 
+      if (data.type === 'started') {
+        startedSeen = true
+        return
+      }
+
       if (data.type === 'error') {
-        fail(new Error(String(data.message ?? 'Intake operation failed')))
+        fail(
+          new IntakeWebSocketError(String(data.message ?? 'Intake operation failed'), {
+            code: data.code ? String(data.code) : undefined,
+            started: startedSeen,
+            serverRejected: true,
+          }),
+        )
         return
       }
 
@@ -428,19 +501,33 @@ function intakeWebSocket<TComplete>(
           return
         }
         settled = true
-        const { type: _type, ...result } = data
+        const result = Object.fromEntries(
+          Object.entries(data).filter(([key]) => key !== 'type'),
+        )
         resolve(result as TComplete)
         ws.close()
       }
     }
 
     ws.onerror = () => {
-      fail(new IntakeWebSocketError())
+      const copying = path.includes('/execute/')
+      fail(
+        new IntakeWebSocketError(
+          startedSeen && copying ? LOST_WHILE_COPYING : 'Could not connect to intake service',
+          { started: startedSeen },
+        ),
+      )
     }
 
     ws.onclose = (event) => {
       if (!settled && !event.wasClean) {
-        fail(new IntakeWebSocketError())
+        const copying = path.includes('/execute/')
+        fail(
+          new IntakeWebSocketError(
+            startedSeen && copying ? LOST_WHILE_COPYING : 'Could not connect to intake service',
+            { started: startedSeen },
+          ),
+        )
       }
     }
   })
@@ -470,7 +557,7 @@ export async function scanIntake(
       },
     )
   } catch (err) {
-    if (!(err instanceof IntakeWebSocketError)) {
+    if (!(err instanceof IntakeWebSocketError) || err.serverRejected) {
       throw err
     }
     const result = await apiRequest<IntakeScanResult>('/api/intake/scan', {
@@ -492,8 +579,7 @@ export async function scanIntake(
 export async function executeIntake(
   showPath: string,
   sourcePath: string,
-  plans: IntakeFilePlan[],
-  staleFolders: IntakeStaleFolder[],
+  scanId: string,
   onProgress?: (progress: IntakeCopyProgress) => void,
 ): Promise<IntakeExecuteResult> {
   try {
@@ -502,8 +588,7 @@ export async function executeIntake(
       {
         show_path: showPath,
         source_path: sourcePath,
-        plans,
-        stale_folders: staleFolders,
+        scan_id: scanId,
       },
       (data) => {
         if (data.type === 'progress') {
@@ -516,6 +601,7 @@ export async function executeIntake(
             bytes_total: Number(data.bytes_total ?? 0),
             job_bytes_copied: Number(data.job_bytes_copied ?? 0),
             job_bytes_total: Number(data.job_bytes_total ?? 0),
+            message: data.message ? String(data.message) : undefined,
           })
         }
       },
@@ -524,23 +610,17 @@ export async function executeIntake(
     if (!(err instanceof IntakeWebSocketError)) {
       throw err
     }
-    const result = await apiRequest<IntakeExecuteResult>('/api/intake/execute', {
+    if (err.serverRejected || !shouldFallbackToHttp(err.started)) {
+      throw err
+    }
+    return apiRequest<IntakeExecuteResult>('/api/intake/execute', {
       method: 'POST',
       body: JSON.stringify({
         show_path: showPath,
         source_path: sourcePath,
-        plans,
-        stale_folders: staleFolders,
+        scan_id: scanId,
       }),
     })
-    const actionable = plans.filter((plan) => plan.action !== 'SKIP_IDENTICAL')
-    onProgress?.({
-      current: actionable.length,
-      total: actionable.length,
-      filename: '',
-      status: 'done',
-    })
-    return result
   }
 }
 

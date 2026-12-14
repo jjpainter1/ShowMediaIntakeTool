@@ -130,7 +130,7 @@ $backendCmd = @"
 `$env:PYTHONNOUSERSITE = '1'
 `$env:PATH = '$ffmpegBin;' + `$env:PATH
 Set-Location -LiteralPath '$InstallRoot'
-& '$pythonExe' -m uvicorn backend.main:app --host 127.0.0.1 --port $backendPort
+& '$pythonExe' -m backend.serve
 "@
 
 $backend = Start-Process -FilePath "powershell.exe" `
@@ -162,8 +162,8 @@ if ($merged.Count -gt 0) {
 
 if (-not $health) {
     Write-Host ""
-    Write-Host "ERROR: Backend did not become ready on $backendUrl"
-    Write-Host "Port $backendPort may be in use, or Python failed to start uvicorn."
+    Write-Host "ERROR: Backend did not become ready."
+    Write-Host "Show Media Intake Tool couldn't start its backend. Details are in the log files in the install folder."
     Write-Host "Install folder: $InstallRoot"
     Show-BackendLogTail -InstallRoot $InstallRoot
     exit 1

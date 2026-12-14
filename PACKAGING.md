@@ -117,10 +117,12 @@ Use the saved system Python for all backend commands after setup completes.
 
 | Item | Value |
 |------|-------|
-| Command | `python -m uvicorn backend.main:app --host 127.0.0.1 --port 18080` |
-| Reload | **Off** (no `--reload` in production) |
-| Health URL | `http://127.0.0.1:18080/api/health` |
-| Expected JSON | `{ "status": "ok", "ffprobe_available": true, ... }` |
+| Command | `python -m backend.serve` |
+| Reload | **Off** |
+| Port | Prefers `version.json` `backend_port` (18080). If that port is taken, picks a free port and leaves the other process alone. |
+| Runtime file | `%LOCALAPPDATA%\ShowMediaIntakeTool\runtime.json` (port, token, instance id) |
+| Health URL | `http://127.0.0.1:<port>/api/health` (unauthenticated; includes `app` and `instance_id`) |
+| Other routes | Require header `X-SMIT-Token` from `runtime.json` |
 
 ### Setup-complete marker
 
@@ -388,7 +390,7 @@ $env:PATH = (Join-Path $InstallRoot "tools\ffmpeg\bin") + ";" + $env:PATH
 & (Join-Path $InstallRoot "scripts\stop-backend.ps1")
 ```
 
-Non-zero exit → warning only (port may still be stuck; show message from stop script).
+Stops only the backend this app started (the pid recorded in `runtime.json`). A different program on port 18080 is left running.
 
 #### Step 3 — Start backend (hidden)
 
@@ -396,17 +398,17 @@ Start as background process **without** a visible console:
 
 ```powershell
 $backend = Start-Process -FilePath "python" `
-    -ArgumentList "-m uvicorn backend.main:app --host 127.0.0.1 --port 18080" `
+    -ArgumentList "-m", "backend.serve" `
     -WorkingDirectory $InstallRoot `
     -WindowStyle Hidden `
     -PassThru
 ```
 
-Record `$backend.Id` for cleanup.
+The pid that matters is the one `runtime.json` records (the Python process). Do not kill by port.
 
 #### Step 4 — Wait for health
 
-Poll `Invoke-RestMethod http://127.0.0.1:18080/api/health` every 500ms, max 30s.
+Poll `runtime.json`, then `http://127.0.0.1:<port>/api/health`, until `instance_id` matches. Max 45s. If the file is missing (dev), fall back to the port in `version.json`.
 
 | Outcome | Action |
 |---------|--------|
@@ -441,9 +443,9 @@ Exit `0`.
 
 | Condition | Message |
 |-----------|---------|
-| Port 18080 busy | *"Another copy may already be running, or another app is using port 18080. Close it and try again."* |
-| Backend won't start | *"Backend failed to start. Run scripts\setup.ps1 or check .venv exists."* |
-| Health timeout | *"Backend did not become ready in 30 seconds. Check Windows Firewall is not blocking localhost."* |
+| Backend won't start | *"Show Media Intake Tool couldn't start its backend. Details are in backend.log in the install folder."* |
+| App and backend don't match | *"The app and its backend no longer match. Close every Show Media Intake window and open the app again."* |
+| Can't reach the helper | *"Can't reach the Show Media Intake backend."* The launch screen retries on its own. |
 
 ### Future enhancement (out of scope for v1 script spec)
 
@@ -505,7 +507,9 @@ TROUBLESHOOTING
 
   "App says backend is not running"
     Run scripts\setup.cmd again.
-    Make sure no other program is using port 18080.
+    Close every Show Media Intake window and open the app from the shortcut.
+    Another program may keep port 18080; this app will use a different port.
+    Details: backend.log in the install folder, and %LOCALAPPDATA%\ShowMediaIntakeTool\logs\smit.log.
 
   "ffprobe not available"
     Re-extract the zip — the tools\ffmpeg folder may be missing or incomplete.

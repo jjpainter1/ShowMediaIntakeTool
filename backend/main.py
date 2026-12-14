@@ -13,7 +13,10 @@ if str(_ROOT) not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from backend.auth import ALLOWED_ORIGINS, TokenMiddleware
+from backend.instance import instance
 from backend.routes import codecs, health, intake, presets, shows, spec, system
+from backend.runtime import new_instance_id, read_app_version
 
 app = FastAPI(
     title="Show Media Intake Tool API",
@@ -21,15 +24,12 @@ app = FastAPI(
     description="Python backend for the Tauri desktop app.",
 )
 
+# Token middleware is added first so CORS stays outermost and 401 responses
+# still carry the allow-origin headers the webview needs.
+app.add_middleware(TokenMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:1420",
-        "http://localhost:5173",
-        "http://tauri.localhost",  # Tauri 2 production (Windows default)
-        "https://tauri.localhost",
-        "tauri://localhost",
-    ],
+    allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -54,3 +54,7 @@ def _ensure_user_data() -> None:
     except OSError:
         pass
     configure_logging()
+    if not instance.instance_id:
+        instance.instance_id = new_instance_id()
+    if not instance.app_version:
+        instance.app_version = read_app_version()

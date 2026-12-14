@@ -45,7 +45,9 @@ TROUBLESHOOTING
 
   "App says backend is not running"
     Run scripts\setup.cmd again.
-    Make sure no other program is using port 18080.
+    Close every Show Media Intake window and open the app from the shortcut.
+    Another program may keep port 18080; this app will use a different port.
+    Details are in backend.log in the install folder.
 
   "ffprobe not available"
     Re-extract the zip - the tools\ffmpeg folder may be incomplete.

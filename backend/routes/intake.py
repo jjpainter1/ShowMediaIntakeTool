@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from backend.auth import websocket_refusal_code
 from backend.scan_store import SCAN_EXPIRED_MESSAGE, ScanNotFoundError, scan_store
 from backend.serializers import (
     execution_result_to_dict,
@@ -276,9 +277,15 @@ async def _drain_progress_queue(
 async def scan_progress_ws(websocket: WebSocket) -> None:
     """Scan source folder with live progress events."""
     await websocket.accept()
+    refused = False
     try:
         raw = await websocket.receive_text()
         payload = json.loads(raw) if raw else {}
+        refusal = websocket_refusal_code(websocket, payload)
+        if refusal is not None:
+            await websocket.close(code=refusal)
+            refused = True
+            return
         show_path = payload.get("show_path", "")
         source_path = payload.get("source_path", "")
         if not show_path or not source_path:
@@ -341,16 +348,23 @@ async def scan_progress_ws(websocket: WebSocket) -> None:
             {"type": "error", "message": user_message_for_unexpected(exc, "scanning")}
         )
     finally:
-        await websocket.close()
+        if not refused:
+            await websocket.close()
 
 
 @router.websocket("/execute/ws")
 async def execute_progress_ws(websocket: WebSocket) -> None:
     """Execute an intake plan with live progress events."""
     await websocket.accept()
+    refused = False
     try:
         raw = await websocket.receive_text()
         payload = json.loads(raw) if raw else {}
+        refusal = websocket_refusal_code(websocket, payload)
+        if refusal is not None:
+            await websocket.close(code=refusal)
+            refused = True
+            return
         show_path = payload.get("show_path", "")
         source_path = payload.get("source_path", "")
         scan_id = payload.get("scan_id", "")
@@ -440,4 +454,5 @@ async def execute_progress_ws(websocket: WebSocket) -> None:
             {"type": "error", "message": user_message_for_unexpected(exc, "copying")}
         )
     finally:
-        await websocket.close()
+        if not refused:
+            await websocket.close()

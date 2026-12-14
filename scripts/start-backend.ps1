@@ -43,16 +43,43 @@ Add-FfmpegToPath -InstallRoot $InstallRoot
 if ($useDev) {
     Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
     Remove-Item Env:PYTHONNOUSERSITE -ErrorAction SilentlyContinue
+    $env:SMIT_AUTH = "off"
     $Host.UI.RawUI.WindowTitle = "Show Media Intake - Backend (dev)"
-    Write-Host "Starting backend (dev) on $backendUrl ..."
+    Write-Host "Starting backend (dev, auth off) on $backendUrl ..."
     Write-Host "Press Ctrl+C to stop."
     $ErrorActionPreference = "Continue"
-    & $pythonExe -m uvicorn backend.main:app --host 127.0.0.1 --port $backendPort --reload
-    exit $LASTEXITCODE
+    $dataDir = Get-SmitDataDir
+    $pidFile = Join-Path $dataDir "dev-backend.pid"
+    $proc = Start-Process -FilePath $pythonExe `
+        -ArgumentList "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "$backendPort", "--reload" `
+        -WorkingDirectory $InstallRoot `
+        -PassThru `
+        -NoNewWindow
+    $serverPid = Resolve-InterpreterPid -LauncherPid $proc.Id
+    Set-Content -LiteralPath $pidFile -Value $serverPid -Encoding ascii
+    try {
+        Wait-Process -Id $serverPid
+    } finally {
+        $still = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
+        if ($still) {
+            taskkill /F /T /PID $serverPid 2>$null | Out-Null
+        }
+        if (-not $proc.HasExited) {
+            taskkill /F /T /PID $proc.Id 2>$null | Out-Null
+        }
+        if (Test-Path $pidFile) {
+            $recorded = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+            if ("$recorded" -eq "$serverPid") {
+                Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    exit $proc.ExitCode
 }
 
+Remove-Item Env:SMIT_AUTH -ErrorAction SilentlyContinue
 $logFile = Join-Path $InstallRoot "backend.log"
-# uvicorn logs INFO to stderr; with $ErrorActionPreference Stop that kills the server immediately.
+# Production always authenticates. serve.py chooses a free port and writes runtime.json.
 $ErrorActionPreference = "Continue"
-& $pythonExe -m uvicorn backend.main:app --host 127.0.0.1 --port $backendPort 2>&1 | Out-File -FilePath $logFile -Encoding UTF8
+& $pythonExe -m backend.serve 2>&1 | Out-File -FilePath $logFile -Encoding UTF8
 exit $LASTEXITCODE

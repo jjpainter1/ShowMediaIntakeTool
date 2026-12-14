@@ -2,24 +2,32 @@
 
 All notable changes to Show Media Intake Tool v2 are documented here for GitHub releases and handoff notes.
 
-## [Unreleased]
+## 2.2.2 - 2026-12-14
 
-### Fixed
+A copy no longer replaces a file that is already in the show, the app finds its own backend without stopping another program on port 18080, and one intake can be run from the command line without the menu.
+
+### Copying a show
 
 - A file that is already in a screen folder or in `_REVIEW` is no longer overwritten. The new copy is saved under a new name, and the file that was already there is left as it was. This includes files that failed a probe and image sequences.
 - A delivery is treated as already present only when the size and the modified time match. If the size matches but the time does not, the tool compares the file contents. Every frame of a sequence is checked. Frames that are already there are skipped; the missing ones are copied.
-- If the same filename shows up twice in one delivery, every copy goes to `_REVIEW` so you can decide which one to keep. The copy uses the scan the backend just made, not a plan sent back by the screen. A destination outside `Media/` is refused, and a file that changed after the scan is not copied.
-- Only one copy can run into a show at a time, whether it was started from the app or the command line. A second copy is turned away. Temporary-file cleanup only removes this tool's own part files.
+- If the same filename shows up twice in one delivery, every copy goes to `_REVIEW` so you can decide which one to keep. The warning names only the other folders that contain that same filename. The copy uses the scan the backend just made, not a plan sent back by the screen. A destination outside `Media/` is refused, and a file that changed after the scan is not copied.
+- Only one copy can run into a show at a time, whether it was started from the app or the command line. A second copy is turned away and, on Windows, says who started the copy and when. Temporary-file cleanup only removes this tool's own part files.
 - `show_config.json` and the recent-shows list are saved by writing a complete new file and then replacing the old one. A `.bak` copy is kept. A crash in the middle of a save leaves the previous file in place.
-- A hand-edited config that is missing required strictness settings loads with the starter-template defaults, and the dashboard says so. A config that is not valid JSON, or that was saved by a different version, explains what is wrong instead of crashing.
+- A hand-edited config that is missing required strictness settings loads with the starter-template defaults, and the dashboard says so. The command-line menu prints that warning too. A config that is not valid JSON, or that was saved by a different version, explains what is wrong instead of crashing. If input ends at the "fix the config" prompt, the menu stops with a short message instead of a traceback.
 - When a copy fails, the screen shows a plain-language sentence. The technical detail is written to the log.
-- A duplicate-filename warning names only the other folders that contain that same filename.
-- The command-line tool prints a warning when a config loaded with default settings. If input ends at the "fix the config" prompt, it stops with a short message instead of a traceback.
-- On Windows, a second copy can read who is already copying. The lock note is written at the start of the file, and the reader stops before the locked byte without reading ahead into it.
-- Stopping the backend uses the process id the Python process recorded for itself. A venv launcher and the real interpreter are not treated as the same process. Checking whether that process is still running does not send Ctrl+C.
-- `cli_intake.py` can run one intake from the command line (`intake --show --source`) without a menu, a folder dialog, or a prompt. No arguments still opens the menu. Checkmarks print on a Windows console that is not using UTF-8.
-- The backend prefers port 18080 and, if something else already has that port, picks a free one. It does not stop the other program. Each launch writes a small runtime file (port, token, and instance id) under `%LOCALAPPDATA%\ShowMediaIntakeTool` and checks that token on every request. A second backend exits instead of starting. The desktop app reads the port from that file, and a second window focuses the one already open.
+
+### Finding the backend
+
+- The backend prefers port 18080. If something else already has that port, this app picks a free one and leaves the other program running.
+- Each launch writes a small file under `%LOCALAPPDATA%\ShowMediaIntakeTool` with the port, a token, and an id for this launch. Every request except the health check must send that token. A second backend exits instead of starting. Opening the desktop app again brings the window that is already open to the front.
+- The desktop window is allowed to read that port and token, and to open the log folder.
 - The launch screen says "Connecting to the backend…" and keeps trying while the helper starts, including when the window opens first. If it still can't connect, the message is plain language. Raw "Bad Gateway" and "connection refused" text is not shown.
+- Stopping the backend uses the process id the Python process recorded for itself. The venv launcher and the real interpreter are not treated as the same process. Checking whether that process is still running does not send Ctrl+C.
+
+### Command line
+
+- `cli_intake.py intake --show --source` runs one intake with no menu, no folder dialog, and no prompt. Add `--dry-run` to print the plan without copying, or `--yes` to copy. No arguments still opens the menu.
+- Checkmarks and warning marks print on a Windows console that is not using UTF-8.
 
 ---
 

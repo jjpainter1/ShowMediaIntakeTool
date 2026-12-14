@@ -56,7 +56,7 @@ export function LaunchScreen({
       <div className="launch-inner">
         <header className="launch-header">
           <h1>Show Media Intake Tool</h1>
-          <p className="launch-subtitle">v2.2.1 · by JJ Painter</p>
+          <p className="launch-subtitle">v2.2.2 · by JJ Painter</p>
         </header>
 
         {connection === 'connected' && error && (

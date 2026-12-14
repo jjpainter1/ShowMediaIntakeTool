@@ -48,10 +48,10 @@ def _app_version() -> str:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeError):
-        return "2.2.1"
+        return "2.2.2"
     if isinstance(data, dict) and data.get("app_version"):
         return str(data["app_version"])
-    return "2.2.1"
+    return "2.2.2"
 
 
 def main(argv: list[str] | None = None) -> int:

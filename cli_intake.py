@@ -41,6 +41,9 @@ _SEP_WIDTH = 70
 
 def main() -> None:
     """Top-level entry point with crash guard."""
+    from modules.logsetup import configure_logging
+
+    configure_logging()
     try:
         _run()
     except SystemExit:

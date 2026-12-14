@@ -13,6 +13,8 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - `show_config.json` and the recent-shows list are saved by writing a complete new file and then replacing the old one. A `.bak` copy is kept. A crash in the middle of a save leaves the previous file in place.
 - A hand-edited config that is missing required strictness settings loads with the starter-template defaults, and the dashboard says so. A config that is not valid JSON, or that was saved by a different version, explains what is wrong instead of crashing.
 - When a copy fails, the screen shows a plain-language sentence. The technical detail is written to the log.
+- A duplicate-filename warning names only the other folders that contain that same filename.
+- The command-line tool prints a warning when a config loaded with default settings. If input ends at the "fix the config" prompt, it stops with a short message instead of a traceback.
 
 ---
 

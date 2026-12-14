@@ -293,6 +293,13 @@ def load_config_with_retry(show_root: Path) -> ShowConfig | None:
             except KeyboardInterrupt:
                 print_blank()
                 return None
+            except EOFError:
+                print_blank()
+                print_error(
+                    "Input ended before the config was fixed. "
+                    "Edit show_config.json, then start the tool again."
+                )
+                raise SystemExit(1)
             open_in_editor(config_path)
             print_blank()
         except ConfigError as exc:

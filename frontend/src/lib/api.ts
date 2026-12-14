@@ -329,8 +329,26 @@ export type IntakeAction =
   | 'COPY_WITH_WARNING'
   | 'ROUTE_TO_REVIEW'
   | 'SKIP_IDENTICAL'
+  | 'HOLD'
 
 export type SpecStatus = 'default' | 'warn' | 'fail'
+
+export type IntakeSpecs = {
+  width: number | null
+  height: number | null
+  framerate: number | null
+  codec: string | null
+  codec_label?: string | null
+  profile?: string | null
+  pix_fmt?: string | null
+  bit_depth?: number | null
+  has_alpha?: boolean | null
+  variable_frame_rate?: boolean
+  avg_framerate?: number | null
+  media_kind?: string
+  probe_succeeded: boolean
+  probe_error: string | null
+}
 
 export type IntakeFilePlan = {
   filename: string
@@ -342,15 +360,7 @@ export type IntakeFilePlan = {
     original?: string
     problems?: string[]
   }
-  specs: {
-    width: number | null
-    height: number | null
-    framerate: number | null
-    codec: string | null
-    media_kind?: string
-    probe_succeeded: boolean
-    probe_error: string | null
-  } | null
+  specs: IntakeSpecs | null
   spec_status: {
     resolution: SpecStatus
     codec: SpecStatus
@@ -390,7 +400,7 @@ export type IntakeScanResult = {
 export type IntakeItemOutcome = {
   source: string
   destination: string
-  outcome: 'copied' | 'skipped' | 'routed_to_review' | 'failed'
+  outcome: 'copied' | 'skipped' | 'routed_to_review' | 'failed' | 'waiting'
   reason?: string | null
 }
 
@@ -402,6 +412,7 @@ export type IntakeExecuteResult = {
     skipped: string[]
     routed_to_review: string[]
     copy_failures: { source_path: string; reason: string }[]
+    waiting?: string[]
     items?: IntakeItemOutcome[]
   }
   intake_log_path: string
@@ -415,7 +426,7 @@ export type IntakeScanProgress = {
 }
 
 export type IntakeCopyProgress = IntakeScanProgress & {
-  status: 'copying' | 'done' | 'failed' | 'skipped'
+  status: 'copying' | 'done' | 'failed' | 'skipped' | 'waiting'
   bytes_copied?: number
   bytes_total?: number
   job_bytes_copied?: number

@@ -123,10 +123,16 @@ function Install-PythonPackages {
     $packagesDir = Get-PythonPackagesDir -InstallRoot $InstallRoot
     New-Item -ItemType Directory -Path $packagesDir -Force | Out-Null
 
+    $lockFile = Join-Path $InstallRoot "requirements-lock.txt"
+    if (-not (Test-Path $lockFile)) {
+        Write-Host "ERROR: requirements-lock.txt is missing. Re-extract the zip."
+        return $false
+    }
+
     & $PythonExe -m pip install --upgrade pip
     if ($LASTEXITCODE -ne 0) { return $false }
 
-    & $PythonExe -m pip install --target $packagesDir -r (Join-Path $InstallRoot "requirements.txt")
+    & $PythonExe -m pip install --target $packagesDir -r $lockFile
     return $LASTEXITCODE -eq 0
 }
 
@@ -618,6 +624,7 @@ function Test-InstallIntegrity {
     param([string]$InstallRoot)
     $required = @(
         "requirements.txt"
+        "requirements-lock.txt"
         "backend\main.py"
         "backend\serve.py"
         "Show Media Intake Tool.exe"

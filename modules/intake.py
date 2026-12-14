@@ -1400,27 +1400,34 @@ def _reroute_duplicate_names(
             if plan not in groups[key]:
                 groups[key].append(plan)
 
-    duplicate_ids: set[int] = set()
-    for members in groups.values():
-        if len(members) < 2:
-            continue
-        for plan in members:
-            duplicate_ids.add(id(plan))
-    if not duplicate_ids:
+    duplicate_groups = [members for members in groups.values() if len(members) >= 2]
+    if not duplicate_groups:
         return
 
+    duplicate_ids = {id(plan) for members in duplicate_groups for plan in members}
     ordered = [plan for plan in plans if id(plan) in duplicate_ids]
     for plan in ordered:
         for item in plan.copy_items:
             reserved.discard(_dest_key(item.destination))
         plan.copy_items = []
 
+    # A message may name only the other folders that share THIS filename.
+    siblings: dict[int, list[FilePlan]] = {}
+    for members in duplicate_groups:
+        for plan in members:
+            bucket = siblings.setdefault(id(plan), [])
+            seen = {id(other) for other in bucket}
+            for other in members:
+                if other is plan or id(other) in seen:
+                    continue
+                seen.add(id(other))
+                bucket.append(other)
+
     review_dir = show_root / "Media" / "_REVIEW"
     for plan in ordered:
         others = [
             _location_label(other.source_path, source_root)
-            for other in ordered
-            if other is not plan
+            for other in siblings.get(id(plan), [])
         ]
         # Keep the first mention of each folder, in plan order.
         unique_others: list[str] = []

@@ -490,6 +490,44 @@ def test_ws_catch_all_does_not_leak_raw_exception_text() -> None:
     print("PASS  unexpected scan errors do not show the raw exception text")
 
 
+def test_cli_prints_defaulted_strictness_notes() -> None:
+    import io
+
+    from cli_intake import _print_config_load_notes
+
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["validation_strictness"] = {}
+        _write_show(show, data)
+        config = load_config(show)
+        buffer = io.StringIO()
+        with patch("sys.stdout", buffer):
+            _print_config_load_notes(config)
+        text = buffer.getvalue()
+        assert "loaded with default settings" in text
+        assert "was missing" in text
+        assert "codec_flavor" in text
+    print("PASS  the CLI prints defaulted strictness notes")
+
+
+def test_config_retry_eof_exits_plainly() -> None:
+    from modules.setup import load_config_with_retry
+
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        with patch("modules.setup.load_config", side_effect=ConfigInvalidError("strictness is wrong")):
+            with patch("modules.setup.open_in_editor", side_effect=AssertionError("editor opened")):
+                with patch("builtins.input", side_effect=EOFError):
+                    try:
+                        load_config_with_retry(show)
+                    except SystemExit as exc:
+                        assert exc.code == 1
+                    else:
+                        raise AssertionError("EOF should leave the prompt")
+    print("PASS  EOF at the config prompt exits without a traceback")
+
+
 def main() -> int:
     tests = [
         test_save_failure_before_replace_keeps_original,
@@ -512,6 +550,8 @@ def main() -> int:
         test_unreadable_file_message,
         test_json_array_is_not_offered_migration,
         test_ws_catch_all_does_not_leak_raw_exception_text,
+        test_cli_prints_defaulted_strictness_notes,
+        test_config_retry_eof_exits_plainly,
     ]
     failures = 0
     for test in tests:

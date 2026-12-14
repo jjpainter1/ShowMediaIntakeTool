@@ -13,6 +13,8 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - `show_config.json` and the recent-shows list are saved by writing a complete new file and then replacing the old one. A `.bak` copy is kept. A crash in the middle of a save leaves the previous file in place.
 - A hand-edited config that is missing required strictness settings loads with the starter-template defaults, and the dashboard says so. A config that is not valid JSON, or that was saved by a different version, explains what is wrong instead of crashing.
 - When a copy fails, the screen shows a plain-language sentence. The technical detail is written to the log.
+- A duplicate-filename warning names only the other folders that contain that same filename.
+- The command-line tool prints a warning when a config loaded with default settings. If input ends at the "fix the config" prompt, it stops with a short message instead of a traceback.
 - On Windows, a second copy can read who is already copying. The lock no longer covers the note that says who started it and when.
 - The backend prefers port 18080 and, if something else already has that port, picks a free one. It does not stop the other program. Each launch writes a small runtime file (port, token, and instance id) under `%LOCALAPPDATA%\ShowMediaIntakeTool` and checks that token on every request. A second backend exits instead of starting. The desktop app reads the port from that file, and a second window focuses the one already open.
 - The launch screen says "Connecting to the backend…" and keeps trying while the helper starts, including when the window opens first. If it still can't connect, the message is plain language. Raw "Bad Gateway" and "connection refused" text is not shown.

@@ -1,11 +1,39 @@
 """Console output formatting: colors, tables, separators, and input prompts."""
 
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from colorama import Fore, Style, init as _colorama_init
 
 _colorama_init(autoreset=True)
+
+
+def configure_stdio() -> None:
+    """Let checkmarks print on a cp1252 Windows console without crashing.
+
+    Prefer UTF-8. If the stream cannot switch, keep its encoding and replace
+    characters it cannot store instead of raising UnicodeEncodeError.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if not callable(reconfigure):
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError, AttributeError):
+            try:
+                reconfigure(errors="replace")
+            except (OSError, ValueError, AttributeError):
+                pass
+
+
+def _emit(text: str) -> None:
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+        print(text.encode(encoding, "replace").decode(encoding, "replace"))
 
 _SEP_WIDTH = 70
 
@@ -17,41 +45,41 @@ _SEP_WIDTH = 70
 def print_header(text: str) -> None:
     """Bold section header surrounded by = separator lines."""
     sep = "=" * _SEP_WIDTH
-    print(f"{Style.BRIGHT}{sep}")
-    print(f"  {text}")
-    print(f"{sep}{Style.RESET_ALL}")
+    _emit(f"{Style.BRIGHT}{sep}")
+    _emit(f"  {text}")
+    _emit(f"{sep}{Style.RESET_ALL}")
 
 
 def print_subheader(text: str) -> None:
     """Bold subsection label followed by a - separator line."""
     sep = "-" * _SEP_WIDTH
-    print(f"{Style.BRIGHT}  {text}")
-    print(f"{sep}{Style.RESET_ALL}")
+    _emit(f"{Style.BRIGHT}  {text}")
+    _emit(f"{sep}{Style.RESET_ALL}")
 
 
 def print_success(text: str) -> None:
     """Green line with a checkmark prefix."""
-    print(f"{Fore.GREEN}  ✓ {text}{Style.RESET_ALL}")
+    _emit(f"{Fore.GREEN}  ✓ {text}{Style.RESET_ALL}")
 
 
 def print_warning(text: str) -> None:
     """Yellow line with a warning prefix."""
-    print(f"{Fore.YELLOW}  ⚠ {text}{Style.RESET_ALL}")
+    _emit(f"{Fore.YELLOW}  ⚠ {text}{Style.RESET_ALL}")
 
 
 def print_error(text: str) -> None:
     """Red line with a cross prefix."""
-    print(f"{Fore.RED}  ✗ {text}{Style.RESET_ALL}")
+    _emit(f"{Fore.RED}  ✗ {text}{Style.RESET_ALL}")
 
 
 def print_info(text: str) -> None:
     """Dim cyan line with a bullet prefix."""
-    print(f"{Fore.CYAN}{Style.DIM}  • {text}{Style.RESET_ALL}")
+    _emit(f"{Fore.CYAN}{Style.DIM}  • {text}{Style.RESET_ALL}")
 
 
 def print_path(text: str) -> None:
     """Bright white line — used for file/folder paths."""
-    print(f"{Style.BRIGHT}{Fore.WHITE}  {text}{Style.RESET_ALL}")
+    _emit(f"{Style.BRIGHT}{Fore.WHITE}  {text}{Style.RESET_ALL}")
 
 
 def print_separator(char: str = "=") -> None:

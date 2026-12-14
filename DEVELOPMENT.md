@@ -167,9 +167,54 @@ See [PACKAGING.md](PACKAGING.md) for the full distribution spec.
 
 ## CLI fallback
 
+No arguments opens the same menu as before:
+
 ```powershell
 python cli_intake.py
 ```
+
+A command line can drive one intake without a keyboard or a folder dialog. It uses the same scan and copy code as the menu. It does not update the recent-shows list, and it does not open an editor or ask a question. Human sentences go to the console. With `--json`, those sentences go to stderr and stdout is one JSON object.
+
+From a checkout at `D:\Dev\ShowMediaIntakeTool`:
+
+```powershell
+cd D:\Dev\ShowMediaIntakeTool
+.\.venv\Scripts\python.exe cli_intake.py --help
+.\.venv\Scripts\python.exe cli_intake.py --version
+
+.\.venv\Scripts\python.exe cli_intake.py validate-config --show D:\Shows\MyShow_20260618
+
+.\.venv\Scripts\python.exe cli_intake.py intake `
+  --show D:\Shows\MyShow_20260618 `
+  --source D:\Deliveries\Morning `
+  --dry-run
+
+.\.venv\Scripts\python.exe cli_intake.py intake `
+  --show D:\Shows\MyShow_20260618 `
+  --source D:\Deliveries\Morning `
+  --yes
+
+.\.venv\Scripts\python.exe cli_intake.py intake `
+  --show D:\Shows\MyShow_20260618 `
+  --source D:\Deliveries\Morning `
+  --yes --json --fail-on-review
+```
+
+`--dry-run` prints the plan and copies nothing. Without `--yes` (and without `--dry-run`) the plan is printed and the process exits 5 so a script cannot copy by accident.
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Finished. Files sent to `_REVIEW` are still success unless `--fail-on-review`. |
+| 1 | Bad arguments, a missing folder, a delivery folder inside `Media`, or ffprobe is missing. |
+| 2 | `show_config.json` is missing, still v1, or not valid. |
+| 3 | Another copy is already running into this show. |
+| 4 | One or more files failed to copy, or the copy was refused. |
+| 5 | The plan is ready, but `--yes` was not given, so nothing was copied. |
+| 6 | A file went to `_REVIEW` and `--fail-on-review` was passed. |
+
+If a copy failed and a file also went to `_REVIEW`, the exit code is 4.
 
 ---
 

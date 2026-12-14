@@ -17,7 +17,8 @@ $tests = @(
     "scripts\test_config_resilience.py",
     "scripts\test_intake_safety.py",
     "scripts\test_runtime_discovery.py",
-    "scripts\test_api_phase12.py"
+    "scripts\test_api_phase12.py",
+    "scripts\test_cli_noninteractive.py"
 )
 
 $failures = 0

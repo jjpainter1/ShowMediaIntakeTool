@@ -14,6 +14,7 @@ from modules.config import (
     migrate_v1_config,
 )
 from modules.console_ui import (
+    configure_stdio,
     pick_folder,
     print_blank,
     print_error,
@@ -39,8 +40,32 @@ _SEP_WIDTH = 70
 # Public entry point
 # ---------------------------------------------------------------------------
 
-def main() -> None:
-    """Top-level entry point with crash guard."""
+def _app_version() -> str:
+    """Version from version.json. The interactive header is unchanged."""
+    import json
+
+    path = Path(__file__).resolve().parent / "version.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return "2.2.1"
+    if isinstance(data, dict) and data.get("app_version"):
+        return str(data["app_version"])
+    return "2.2.1"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the tool. No arguments keeps the interactive menu.
+
+    A command such as ``intake`` returns a documented exit code instead.
+    """
+    configure_stdio()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args:
+        from modules.cli_batch import run_batch
+
+        return run_batch(args, version=_app_version())
+
     from modules.logsetup import configure_logging
 
     configure_logging()
@@ -57,6 +82,7 @@ def main() -> None:
         print_error("An unexpected error occurred:")
         traceback.print_exc()
         sys.exit(1)
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -244,4 +270,4 @@ def _run_spec(show_root: Path, config: ShowConfig) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -55,6 +55,18 @@ HAP 7 is included because some files carry the Hap7 fourcc. FFmpeg does not alwa
 
 DXV stays one config id. ffprobe's DXV profile text is not stable enough to split DXV / DXV3 / High into separate allowed-codec entries. Operators who allow `dxv` allow the family.
 
+DXV alpha is not read from `pix_fmt` alone. FFmpeg decodes both DXT1 (no alpha) and DXT5 (alpha) as `rgba`. The texture name decides it, from `profile` or `codec_tag_string` when that field is `DXT1`, `DXT5`, `YCG6`, or `YG10`:
+
+| Texture | Alpha |
+| --- | --- |
+| DXT1, YCG6 | no |
+| DXT5, YG10 | yes |
+| `yuv420p` without a texture name | no (YCG6's pixel format) |
+| `yuva420p` without a texture name | yes (YG10's pixel format) |
+| `rgba` with no texture name, including a profile such as `High` | unknown |
+
+Unknown is reported as "alpha unknown". It is not shown as an alpha badge and it does not fail the file. Container tags `DXDI` and `dxv1` do not say which texture is inside. Current FFmpeg logs the texture while decoding and does not always copy it into `profile`; when `profile` is missing, `rgba` stays unknown.
+
 H.264 profile (Baseline, Main, High) does not change the config id. The word is only part of the label.
 
 ### Routing
@@ -71,7 +83,7 @@ Unchanged strictness keys: `codec` and `codec_flavor`.
 Stored on `MediaSpecs` and sent to the UI:
 
 - `pix_fmt` — ffprobe's string, unchanged.
-- `bit_depth` — `bits_per_raw_sample` when it is a positive number. Otherwise read from the pixel format: `p10` / `p12` / `p16`, `rgb48` and `rgba64` as 16-bit, and plain names such as `yuv422p` or `rgba` as 8-bit. Missing stays null. The UI shows nothing rather than a guessed depth.
+- `bit_depth` — `bits_per_raw_sample` when it is a positive number. Otherwise read from the pixel format: `p10` / `p12` / `p16`, `rgb48` and `rgba64` as 16-bit, and plain names such as `yuv422p` or `rgba` as 8-bit. Missing stays null. The UI shows nothing rather than a guessed depth. ProRes 4444 and ProRes 4444 XQ are the exception: ffprobe decodes them as 12-bit (`yuva444p12le`) even when the master was 10-bit, so `bit_depth` stays null and `bit_depth_label` is `12-bit decode` (or `10-bit decode` when the decoder reported 10). The info line is short: `ProRes 4444, alpha, 12-bit decode.`
 - `has_alpha` — true, false, or null when it cannot be told.
 
 Alpha is true when any of these hold:
@@ -100,7 +112,7 @@ Flagged as a **warning** (copy with a warning, not `_REVIEW`) when:
 
 `avg_frame_rate` of `0/0` or missing is "no average", not variable. A missing pair is not variable.
 
-The warning is not gated by `validation_strictness.framerate`. A show can ignore a wrong target frame rate and still needs to hear that the file's own timing moves. The sentence states the numbers and says playback may stutter. It is a warning even when other checks fail; failures still send the file to `_REVIEW`.
+The warning is not gated by `validation_strictness.framerate`. A show can ignore a wrong target frame rate and still needs to hear that the file's own timing moves. It is one sentence. When the header rate and the average disagree, the frame count is not repeated: `Variable frame rate: the header says 30 fps but it averages 16.09 fps. Playback may stutter on the media server.` Rates are shown to two decimal places. It is a warning even when other checks fail; failures still send the file to `_REVIEW`.
 
 The frame-rate check against the show's expected fps is unchanged and still uses the container rate (`r_frame_rate`).
 
@@ -126,7 +138,7 @@ It is not copied and not sent to `_REVIEW`.
 
 - Plan action `HOLD`.
 - Info line: `Still being written. Run intake again when the transfer finishes.`
-- The command-line plan table labels that row `Still writing`, short enough to stay intact at 80 columns. The summary line counts those files. `--json` adds `results.waiting` and keeps stderr to the one summary line. Exit codes stay 0–6, and `--dry-run` still exits 0.
+- The command-line plan table labels that row `Still writing`, short enough to stay intact at 80 columns. The Destination column says `(left in drop)`. `--json` sets that item's `destination` to `null`, because the planned folder is often `_REVIEW` and the file is not copied there. The summary line counts those files. `--json` adds `results.waiting` and keeps stderr to the one summary line. Exit codes stay 0–6, and `--dry-run` still exits 0.
 - A probe error on that file is logged and removed from the failure list. The operator sees the transfer sentence, not a traceback and not "could not read metadata". Other real failures (a bad name, a codec the show rejects) stay on the plan as text, but the action stays `HOLD` so nothing is copied.
 - Execute checks again, with the same window, for every file that would otherwise be copied. A file that grew after a clean scan becomes `HOLD` at execute time.
 
@@ -171,6 +183,8 @@ The plan table keeps its columns. Cells render compact badges from the backend f
 - Resolution: `1920×1080`.
 - Frame rate: the container rate, and a `VFR` badge when `variable_frame_rate` is true. Stills stay `N/A`.
 
-`HOLD` uses a Wait badge, not the red review badge. The summary counts files that are still being written.
+`HOLD` uses a Wait badge, not the red review badge. The destination cell says `(left in drop)`, matching the command-line table. The summary counts files that are still being written.
+
+The command-line Note column, and the lines under a GUI row, lead with a hold reason or a rejection, then warnings, then picture info. A long pixel-format line does not take the only visible note. Each command-line row stays on one line at 80 columns; further reasons are `(+N more)` until `--verbose`.
 
 Colors for the new badges are CSS variables on `:root` in `frontend/src/App.css`.

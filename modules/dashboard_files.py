@@ -114,6 +114,7 @@ def _build_file_row(
             "profile": specs.profile,
             "pix_fmt": specs.pix_fmt,
             "bit_depth": specs.bit_depth,
+            "bit_depth_label": specs.bit_depth_label,
             "has_alpha": specs.has_alpha,
             "variable_frame_rate": specs.variable_frame_rate,
             "avg_framerate": specs.avg_framerate,

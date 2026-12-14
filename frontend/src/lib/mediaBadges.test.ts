@@ -27,6 +27,23 @@ describe('plan media badges', () => {
       'video',
     )
     expect(badges.codec.map((badge) => badge.text)).toEqual(['ProRes 4444', '10-bit', 'Alpha'])
+
+    const decoded = planMediaBadges(
+      specs({
+        codec: 'prores_4444',
+        codec_label: 'ProRes 4444',
+        bit_depth: null,
+        bit_depth_label: '12-bit decode',
+        has_alpha: true,
+        pix_fmt: 'yuva444p12le',
+      }),
+      'video',
+    )
+    expect(decoded.codec.map((badge) => badge.text)).toEqual([
+      'ProRes 4444',
+      '12-bit decode',
+      'Alpha',
+    ])
     expect(badges.resolution[0]?.text).toBe('1920×1080')
     expect(badges.fps.map((badge) => badge.text)).toEqual(['30'])
   })

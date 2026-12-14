@@ -19,8 +19,8 @@ from modules.media_validation import (
     codec_tag_to_identifier,
     get_known_codecs,
     identify_codec,
+    presentation_bit_depth,
     resolve_alpha,
-    resolve_bit_depth,
     variable_frame_rate_reason,
 )
 
@@ -65,6 +65,8 @@ class MediaSpecs:
     profile: str | None = None
     pix_fmt: str | None = None
     bit_depth: int | None = None
+    # Set when bit_depth is only how the decoder unpacked the frame, not the master.
+    bit_depth_label: str | None = None
     has_alpha: bool | None = None
     codec_id: str | None = None
     codec_label: str | None = None
@@ -173,7 +175,6 @@ def specs_from_ffprobe_data(
         color_space = video_stream.get("color_space") or None
         color_range = video_stream.get("color_range") or None
         pix_fmt = video_stream.get("pix_fmt") or None
-        bit_depth = resolve_bit_depth(video_stream.get("bits_per_raw_sample"), pix_fmt)
         nb_frames = _positive_int(video_stream.get("nb_frames"))
 
     audio_sample_rate = audio_channels = None
@@ -187,7 +188,16 @@ def specs_from_ffprobe_data(
 
     codec_id = identify_codec(codec_name, profile, codec_tag)
     codec_label = codec_display_label(codec_id, profile=profile, codec_name=codec_name)
-    has_alpha = resolve_alpha(pix_fmt, codec_id) if video_stream else None
+    bit_depth = None
+    bit_depth_label = None
+    has_alpha = None
+    if video_stream:
+        bit_depth, bit_depth_label = presentation_bit_depth(
+            codec_id,
+            video_stream.get("bits_per_raw_sample"),
+            pix_fmt,
+        )
+        has_alpha = resolve_alpha(pix_fmt, codec_id, profile, codec_tag)
 
     media_kind = "unknown"
     if config is not None and path is not None:
@@ -241,6 +251,7 @@ def specs_from_ffprobe_data(
         profile=profile,
         pix_fmt=pix_fmt,
         bit_depth=bit_depth,
+        bit_depth_label=bit_depth_label,
         has_alpha=has_alpha,
         codec_id=codec_id,
         codec_label=codec_label,

@@ -326,11 +326,80 @@ def resolve_bit_depth(bits_per_raw_sample: object, pix_fmt: str | None) -> int |
     return bit_depth_from_pix_fmt(pix_fmt)
 
 
-def resolve_alpha(pix_fmt: str | None, codec_id: str | None) -> bool | None:
+# ProRes 4444 and 4444 XQ decode to 12-bit even when the encode was 10-bit.
+_PRORES_DECODE_ONLY = frozenset({"prores_4444", "prores_4444_xq"})
+
+# ffprobe's DXV decoder outputs rgba for both DXT1 (no alpha) and DXT5 (alpha).
+# The texture name is the reliable signal. YCG6 is opaque yuv420p; YG10 is yuva.
+_DXV_OPAQUE = frozenset({"dxt1", "ycg6"})
+_DXV_ALPHA = frozenset({"dxt5", "yg10"})
+
+
+def _dxv_texture(profile: str | None, codec_tag: str | None) -> str | None:
+    """Return dxt1, dxt5, ycg6, or yg10 when ffprobe named the texture."""
+    for raw in (profile, codec_tag):
+        if not raw:
+            continue
+        lower = raw.lower()
+        # dxt5 before dxt1 so a combined string cannot match the shorter token first.
+        for name in ("dxt5", "dxt1", "ycg6", "yg10"):
+            if name in lower:
+                return name
+    return None
+
+
+def dxv_alpha(profile: str | None, codec_tag: str | None, pix_fmt: str | None) -> bool | None:
+    """True, false, or None when DXT1 and DXT5 both look like rgba.
+
+    Current ffprobe builds log the texture (DXT1, DXT5, YCG6, YG10) and, on
+    some builds, put that word in profile. The container tag (DXDI, dxv1) does
+    not say whether the clip has alpha. YCG6 decodes as yuv420p and YG10 as
+    yuva420p, so those pixel formats are enough on their own.
+    """
+    texture = _dxv_texture(profile, codec_tag)
+    if texture in _DXV_OPAQUE:
+        return False
+    if texture in _DXV_ALPHA:
+        return True
+    base = _pix_base(pix_fmt or "")
+    if base.startswith("yuva"):
+        return True
+    if base.startswith("yuv"):
+        return False
+    return None
+
+
+def presentation_bit_depth(
+    codec_id: str | None,
+    bits_per_raw_sample: object,
+    pix_fmt: str | None,
+) -> tuple[int | None, str | None]:
+    """Encoded depth, and a label when the number is only how the decoder unpacked it.
+
+    ProRes 4444 and 4444 XQ come back as 12-bit from ffprobe even for a 10-bit
+    master. The number is returned as a label such as ``12-bit decode`` and the
+    encoded depth is left unset so nothing prints it as the master depth.
+    """
+    depth = resolve_bit_depth(bits_per_raw_sample, pix_fmt)
+    if codec_id in _PRORES_DECODE_ONLY:
+        if depth is None:
+            return None, None
+        return None, f"{depth}-bit decode"
+    return depth, None
+
+
+def resolve_alpha(
+    pix_fmt: str | None,
+    codec_id: str | None,
+    profile: str | None = None,
+    codec_tag: str | None = None,
+) -> bool | None:
     """True, false, or None when the file does not say.
 
     HAP Alpha and HAP Q Alpha are alpha even if pix_fmt omits it.
     ProRes 4444 is alpha only when the pixel format says so.
+    DXV rgba is alpha only when the texture is DXT5 or YG10. Otherwise it is
+    unknown, because DXT1 (no alpha) decodes as rgba too.
     """
     if codec_id in HAP_ALPHA_IDS:
         if pix_fmt and not pix_fmt_has_alpha(pix_fmt):
@@ -341,9 +410,27 @@ def resolve_alpha(pix_fmt: str | None, codec_id: str | None) -> bool | None:
                 pix_fmt,
             )
         return True
+    if codec_id == "dxv":
+        decided = dxv_alpha(profile, codec_tag, pix_fmt)
+        if decided is None:
+            logger.info(
+                "DXV alpha unknown profile=%s tag=%s pix_fmt=%s",
+                profile,
+                codec_tag,
+                pix_fmt,
+            )
+        return decided
     if not pix_fmt:
         return None
     return pix_fmt_has_alpha(pix_fmt)
+
+
+def _alpha_phrase(has_alpha: bool | None, *, short: bool) -> str | None:
+    if has_alpha is True:
+        return "alpha" if short else "with an alpha channel"
+    if has_alpha is False:
+        return "no alpha" if short else "no alpha channel"
+    return "alpha unknown"
 
 
 def picture_info_line(
@@ -351,17 +438,32 @@ def picture_info_line(
     pix_fmt: str | None,
     bit_depth: int | None,
     has_alpha: bool | None,
+    codec_id: str | None = None,
+    codec_label: str | None = None,
+    bit_depth_label: str | None = None,
 ) -> str | None:
-    """One plain sentence for the plan. None when ffprobe reported nothing."""
-    if not pix_fmt and bit_depth is None and has_alpha is None:
+    """One plain sentence for the plan. None when ffprobe reported nothing.
+
+    ProRes 4444 and 4444 XQ name the profile and alpha, and call the decoder
+    depth a decode depth. Other codecs keep the pixel-format sentence.
+    """
+    if codec_id in _PRORES_DECODE_ONLY:
+        name = codec_label or "ProRes 4444"
+        parts = [name, _alpha_phrase(has_alpha, short=True)]
+        if bit_depth_label:
+            parts.append(bit_depth_label)
+        return ", ".join(part for part in parts if part) + "."
+
+    if not pix_fmt and bit_depth is None and has_alpha is None and not bit_depth_label:
         return None
     details: list[str] = []
-    if bit_depth is not None:
+    if bit_depth_label:
+        details.append(bit_depth_label)
+    elif bit_depth is not None:
         details.append(f"{bit_depth}-bit")
-    if has_alpha is True:
-        details.append("with an alpha channel")
-    elif has_alpha is False:
-        details.append("no alpha channel")
+    alpha = _alpha_phrase(has_alpha, short=False)
+    if alpha and (pix_fmt or has_alpha is not None):
+        details.append(alpha)
     if pix_fmt and details:
         return f"Pixel format {pix_fmt}, {', '.join(details)}."
     if pix_fmt:
@@ -372,9 +474,19 @@ def picture_info_line(
 
 
 def _format_fps(rate: float) -> str:
-    rounded = round(rate, 3)
-    text = f"{rounded:.3f}".rstrip("0").rstrip(".")
-    return text
+    """Two decimal places, trailing zeros dropped. 16.089 is 16.09. 30 stays 30."""
+    rounded = round(rate, 2)
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def _format_seconds(seconds: float) -> str:
+    rounded = round(seconds, 2)
+    if abs(rounded - round(rounded)) < 0.001:
+        text = str(int(round(rounded)))
+    else:
+        text = f"{rounded:.2f}".rstrip("0").rstrip(".")
+    unit = "second" if text == "1" else "seconds"
+    return f"{text} {unit}"
 
 
 def rates_disagree(left: float | None, right: float | None) -> bool:
@@ -403,34 +515,22 @@ def variable_frame_rate_reason(
     ):
         implied = nb_frames / duration_seconds
 
+    stutter = "Playback may stutter on the media server."
     container_vs_average = rates_disagree(container_rate, average_rate)
     if container_vs_average:
-        sentence = (
-            f"This file looks like variable frame rate. "
-            f"The container timing says {_format_fps(container_rate or 0)} fps, "
-            f"but the average is {_format_fps(average_rate or 0)} fps."
+        return (
+            f"Variable frame rate: the header says {_format_fps(container_rate or 0)} fps "
+            f"but it averages {_format_fps(average_rate or 0)} fps. {stutter}"
         )
-        if implied is not None and (
-            rates_disagree(container_rate, implied) or rates_disagree(average_rate, implied)
-        ):
-            sentence = (
-                f"This file looks like variable frame rate. "
-                f"The container timing says {_format_fps(container_rate or 0)} fps "
-                f"and the average is {_format_fps(average_rate or 0)} fps, "
-                f"while {nb_frames} frames over {duration_seconds:.3f} seconds "
-                f"is about {_format_fps(implied)} fps."
-            )
-        return sentence + " Playback may stutter."
 
     if implied is not None and rates_disagree(container_rate, implied) and rates_disagree(
         average_rate if average_rate else container_rate, implied
     ):
         header = container_rate if container_rate else average_rate
         return (
-            f"This file looks like variable frame rate. "
-            f"The header says {_format_fps(header or 0)} fps, "
-            f"but {nb_frames} frames over {duration_seconds:.3f} seconds "
-            f"averages about {_format_fps(implied)} fps. Playback may stutter."
+            f"Variable frame rate: the header says {_format_fps(header or 0)} fps "
+            f"but {nb_frames} frames over {_format_seconds(duration_seconds or 0)} "
+            f"average {_format_fps(implied)} fps. {stutter}"
         )
     return None
 

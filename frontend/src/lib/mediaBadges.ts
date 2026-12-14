@@ -47,7 +47,9 @@ export function planMediaBadges(
   if (codecText) {
     codec.push({ key: 'codec', text: codecText, tone: codecTone(specStatus?.codec) })
   }
-  if (specs?.bit_depth != null && specs.bit_depth > 0) {
+  if (specs?.bit_depth_label) {
+    codec.push({ key: 'depth', text: specs.bit_depth_label, tone: 'depth' })
+  } else if (specs?.bit_depth != null && specs.bit_depth > 0) {
     codec.push({ key: 'depth', text: `${specs.bit_depth}-bit`, tone: 'depth' })
   }
   if (specs?.has_alpha === true) {

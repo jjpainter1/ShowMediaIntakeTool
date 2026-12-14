@@ -342,6 +342,7 @@ export type IntakeSpecs = {
   profile?: string | null
   pix_fmt?: string | null
   bit_depth?: number | null
+  bit_depth_label?: string | null
   has_alpha?: boolean | null
   variable_frame_rate?: boolean
   avg_framerate?: number | null

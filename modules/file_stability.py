@@ -21,6 +21,9 @@ STILL_BEING_WRITTEN = (
     "Still being written. Run intake again when the transfer finishes."
 )
 
+# Shown where a destination would be. The file is not copied anywhere.
+LEFT_IN_DROP = "(left in drop)"
+
 # Incomplete downloads. Matched on the file name, case-insensitive.
 _PARTIAL_SUFFIXES = frozenset({".tmp", ".part", ".crdownload"})
 _PARTIAL_PREFIX = "~$"

@@ -46,6 +46,7 @@ from modules.filename_parser import (
 )
 from modules.ffprobe_wrapper import MediaSpecs, probe_file
 from modules.file_stability import (
+    LEFT_IN_DROP,
     STILL_BEING_WRITTEN,
     StabilityResult,
     assess_stability,
@@ -630,7 +631,7 @@ def _apply_unstable(plan: FilePlan, stability: dict[str, StabilityResult]) -> No
         kept_failures.append(failure)
     plan.failures = kept_failures
     if reason not in plan.infos:
-        plan.infos.append(reason)
+        plan.infos.insert(0, reason)
     plan.action = Action.HOLD
     for item in plan.copy_items:
         item.skip = True
@@ -1120,9 +1121,13 @@ def write_intake_log(
             Action.HOLD:              "WAIT",
         }[plan.action]
         size_str = format_filesize(_plan_total_bytes(plan))
+        if plan.action is Action.HOLD:
+            dest_shown = LEFT_IN_DROP
+        else:
+            dest_shown = _media_dest_label(plan.destination_path, show_root)
         lines.append(
             f"  [{action_label:16s}] {plan.source_path.name:50s} ({size_str:>8s})  "
-            f"->  {_media_dest_label(plan.destination_path, show_root)}"
+            f"->  {dest_shown}"
         )
         for info in plan.infos:
             lines.append(f"                       INFO: {info}")
@@ -2078,6 +2083,9 @@ def _report_media_signals(
             pix_fmt=specs.pix_fmt,
             bit_depth=specs.bit_depth,
             has_alpha=specs.has_alpha,
+            codec_id=_resolved_codec_id(specs),
+            codec_label=specs.codec_label,
+            bit_depth_label=specs.bit_depth_label,
         )
         if line and line not in infos:
             infos.append(line)
@@ -2367,11 +2375,14 @@ def _print_file_plan_line(plan: FilePlan) -> None:
     filename = plan.source_path.name
     size_str = format_filesize(plan.source_path.stat().st_size)
 
-    try:
-        rel_dest = plan.destination_path.relative_to(plan.destination_path.parents[2])
-        dest_label = f"Media\\{plan.destination_path.parent.name}\\"
-    except (ValueError, IndexError):
-        dest_label = str(plan.destination_path.parent)
+    if plan.action is Action.HOLD:
+        dest_label = LEFT_IN_DROP
+    else:
+        try:
+            rel_dest = plan.destination_path.relative_to(plan.destination_path.parents[2])
+            dest_label = f"Media\\{plan.destination_path.parent.name}\\"
+        except (ValueError, IndexError):
+            dest_label = str(plan.destination_path.parent)
 
     if plan.action == Action.COPY:
         prefix = f"{Fore.GREEN}  ✓ COPY    {Style.RESET_ALL}"

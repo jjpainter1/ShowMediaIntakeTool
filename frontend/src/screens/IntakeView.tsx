@@ -943,11 +943,11 @@ function PlanTableRows({
         </td>
         <td className="intake-dest">{plan.destination_label}</td>
       </tr>
-      {plan.infos?.map((info) => (
-        <tr key={`i-${info}`} className="intake-row-sub intake-row-info">
+      {plan.failures.map((failure) => (
+        <tr key={`f-${failure}`} className="intake-row-sub intake-row-fail">
           <td />
           <td colSpan={6}>
-            INFO: {info}
+            FAIL: {failure}
           </td>
         </tr>
       ))}
@@ -959,11 +959,11 @@ function PlanTableRows({
           </td>
         </tr>
       ))}
-      {plan.failures.map((f) => (
-        <tr key={`f-${f}`} className="intake-row-sub intake-row-fail">
+      {plan.infos?.map((info) => (
+        <tr key={`i-${info}`} className="intake-row-sub intake-row-info">
           <td />
           <td colSpan={6}>
-            FAIL: {f}
+            INFO: {info}
           </td>
         </tr>
       ))}

@@ -8,6 +8,7 @@ from pathlib import Path
 from modules.ffprobe_wrapper import MediaSpecs
 from modules.media_validation import codec_display_label, identify_codec
 from modules.filename_parser import FullMatch, NoMatch, PartialMatch, ParsedFilename
+from modules.file_stability import LEFT_IN_DROP
 from modules.intake import Action, ConflictInfo, ExecutionResult, FilePlan
 from modules.setup import StaleFolder
 from modules.show_report import DeliveryHistoryEntry, ShowSnapshot
@@ -77,6 +78,7 @@ def _specs_to_dict(specs: MediaSpecs | None) -> dict | None:
         "profile": specs.profile,
         "pix_fmt": specs.pix_fmt,
         "bit_depth": specs.bit_depth,
+        "bit_depth_label": specs.bit_depth_label,
         "has_alpha": specs.has_alpha,
         "variable_frame_rate": specs.variable_frame_rate,
         "avg_framerate": specs.avg_framerate,
@@ -106,6 +108,7 @@ def _specs_from_dict(data: dict | None) -> MediaSpecs | None:
         profile=data.get("profile"),
         pix_fmt=data.get("pix_fmt"),
         bit_depth=data.get("bit_depth"),
+        bit_depth_label=data.get("bit_depth_label"),
         has_alpha=data.get("has_alpha"),
         codec_id=data.get("codec"),
         codec_label=data.get("codec_label"),
@@ -133,6 +136,8 @@ def _spec_status(warnings: list[str], failures: list[str]) -> dict[str, str]:
 
 
 def _destination_label(plan: FilePlan, show_root: Path) -> str:
+    if plan.action is Action.HOLD:
+        return LEFT_IN_DROP
     try:
         rel = plan.destination_path.relative_to(show_root / "Media")
         folder = rel.parent.name if rel.parent.name else rel.parts[0] if rel.parts else ""

@@ -93,8 +93,9 @@ def _judge(name: str, config=None):
 def test_codec_families_from_fixtures() -> None:
     expected = {
         "prores_hq.json": ("prores_422_hq", "ProRes 422 HQ", False, 10),
-        "prores_4444_alpha.json": ("prores_4444", "ProRes 4444", True, 10),
-        "prores_4444_no_alpha.json": ("prores_4444", "ProRes 4444", False, 10),
+        "prores_4444_alpha.json": ("prores_4444", "ProRes 4444", True, None),
+        "prores_4444_no_alpha.json": ("prores_4444", "ProRes 4444", False, None),
+        "prores_4444_decode12.json": ("prores_4444", "ProRes 4444", True, None),
         "prores_lt_tag_only.json": ("prores_422_lt", "ProRes LT", False, 8),
         "prores_profile_wins.json": ("prores_422_hq", "ProRes 422 HQ", False, 10),
         "hap.json": ("hap", "HAP", False, 8),
@@ -102,7 +103,11 @@ def test_codec_families_from_fixtures() -> None:
         "hap_q.json": ("hap_q", "HAP Q", False, 8),
         "hap_q_alpha.json": ("hap_q_alpha", "HAP Q Alpha", True, 8),
         "hap7.json": ("hap7", "HAP 7", False, 8),
-        "dxv.json": ("dxv", "DXV High", True, 8),
+        "dxv.json": ("dxv", "DXV High", None, 8),
+        "dxv_dxt1.json": ("dxv", "DXV DXT1", False, 8),
+        "dxv_dxt5.json": ("dxv", "DXV DXT5", True, 8),
+        "dxv_ycg6.json": ("dxv", "DXV YCG6", False, 8),
+        "dxv_yg10.json": ("dxv", "DXV YG10", True, 8),
         "notchlc.json": ("notchlc", "NotchLC", False, 8),
         "h264.json": ("h264", "H.264 High", False, 8),
         "h265.json": ("h265", "H.265 Main", False, 10),
@@ -162,13 +167,41 @@ def test_alpha_is_info_not_a_route() -> None:
     assert specs.has_alpha is True
     assert not failures, failures
     assert not any("alpha" in item.lower() for item in warnings)
-    assert any("alpha channel" in item.lower() for item in infos)
+    assert any("prores 4444, alpha" in item.lower() for item in infos)
+    assert any("bit decode" in item.lower() for item in infos)
+    assert not any(item.endswith("12-bit.") or " 12-bit," in item or item.endswith("10-bit.") for item in infos)
     bare, bare_warnings, bare_failures, bare_infos = _judge("prores_4444_no_alpha.json", config)
     assert bare.has_alpha is False
     assert not bare_failures
     assert any("no alpha" in item.lower() for item in bare_infos)
     assert not any("alpha" in item.lower() for item in bare_warnings + bare_failures)
     print("PASS  alpha is reported as info and does not fail the file")
+
+
+def test_dxv_rgba_is_not_alpha_unless_the_texture_says_so() -> None:
+    unknown, _warnings, _failures, infos = _judge("dxv.json", _config(["dxv"]))
+    assert unknown.has_alpha is None
+    assert unknown.pix_fmt == "rgba"
+    assert any("alpha unknown" in item.lower() for item in infos)
+    assert not any("with an alpha channel" in item.lower() for item in infos)
+    dxt1 = _specs("dxv_dxt1.json")
+    assert dxt1.pix_fmt == "rgba"
+    assert dxt1.has_alpha is False
+    _dxt1, _w, _f, dxt1_infos = _judge("dxv_dxt1.json", _config(["dxv"]))
+    assert any("no alpha" in item.lower() for item in dxt1_infos)
+    assert _specs("dxv_dxt5.json").has_alpha is True
+    assert _specs("dxv_ycg6.json").has_alpha is False
+    assert _specs("dxv_yg10.json").has_alpha is True
+    print("PASS  DXV alpha follows the texture, not an rgba decode")
+
+
+def test_prores_4444_decode_depth_is_not_the_master() -> None:
+    specs, _warnings, _failures, infos = _judge("prores_4444_decode12.json", _config(["prores_4444"]))
+    assert specs.bit_depth is None
+    assert specs.bit_depth_label == "12-bit decode"
+    assert specs.has_alpha is True
+    assert any(item == "ProRes 4444, alpha, 12-bit decode." for item in infos)
+    print("PASS  ProRes 4444 reports decode depth instead of a master depth")
 
 
 def test_hap_alpha_without_an_alpha_pix_fmt() -> None:
@@ -182,8 +215,12 @@ def test_vfr_warning_and_ntsc_is_not_vfr() -> None:
     variable = _specs("h264_vfr.json")
     assert variable.variable_frame_rate
     assert variable.vfr_reason
-    assert "variable frame rate" in variable.vfr_reason.lower()
-    assert "60" in variable.vfr_reason
+    assert variable.vfr_reason == (
+        "Variable frame rate: the header says 60 fps but it averages 23.98 fps. "
+        "Playback may stutter on the media server."
+    )
+    assert "while" not in variable.vfr_reason
+    assert "frames over" not in variable.vfr_reason
     config = _config(["h264"])
     # Expected fps is 30, and the container rate is 60, so the fps check also fails.
     # A second config at 60 isolates the VFR warning.
@@ -197,6 +234,10 @@ def test_vfr_warning_and_ntsc_is_not_vfr() -> None:
     assert not ntsc.variable_frame_rate, ntsc.vfr_reason
     counted = _specs("h264_frame_count.json")
     assert counted.variable_frame_rate
+    assert counted.vfr_reason == (
+        "Variable frame rate: the header says 30 fps but 150 frames over 10 seconds "
+        "average 15 fps. Playback may stutter on the media server."
+    )
     short = _specs("h264_short.json")
     assert not short.variable_frame_rate
     still = _specs("png_alpha.json")
@@ -413,6 +454,7 @@ def test_cli_waiting_does_not_change_exit_code() -> None:
             assert summary["results"]["copied"] == 0
             assert summary["items"][0]["outcome"] == "waiting"
             assert summary["items"][0]["action"] == "HOLD"
+            assert summary["items"][0]["destination"] is None
             assert "copied" in summary["results"]
             assert not (show / "Media" / "SCR01" / name).exists()
     finally:
@@ -426,6 +468,8 @@ def main() -> None:
     test_unknown_codec_is_plain_language()
     test_known_codec_outside_the_show_list()
     test_alpha_is_info_not_a_route()
+    test_dxv_rgba_is_not_alpha_unless_the_texture_says_so()
+    test_prores_4444_decode_depth_is_not_the_master()
     test_hap_alpha_without_an_alpha_pix_fmt()
     test_vfr_warning_and_ntsc_is_not_vfr()
     test_still_skips_codec_check()

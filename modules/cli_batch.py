@@ -23,6 +23,7 @@ from modules.config import (
 )
 from modules.console_ui import print_blank, print_error, print_info, print_success, print_warning
 from modules.ffprobe_wrapper import check_ffprobe_available
+from modules.file_stability import LEFT_IN_DROP, STILL_BEING_WRITTEN
 from modules.intake import (
     Action,
     ExecutionResult,
@@ -257,7 +258,13 @@ def _print_load_notes(config) -> None:
 
 
 def _reasons(plan: FilePlan) -> list[str]:
-    return [text for text in (*plan.infos, *plan.warnings, *plan.failures) if text]
+    """Same reading order as the note column, plus the image-sequence line."""
+    sequence = [
+        text.strip()
+        for text in plan.infos
+        if text and text.strip().startswith("Image sequence:")
+    ]
+    return _counted_reasons(plan) + sequence
 
 
 _TABLE_INDENT = "  "
@@ -352,19 +359,35 @@ def _file_label(plan: FilePlan) -> str:
 
 
 def _counted_reasons(plan: FilePlan) -> list[str]:
-    """Reasons that can appear in the note. The frame count already has its own place."""
-    ordered = (*plan.failures, *plan.warnings, *plan.infos)
-    reasons: list[str] = []
-    for text in ordered:
+    """Notes in the order an operator should read them.
+
+    A hold or a rejection comes first, then warnings, then picture info.
+    The frame-count line already has its own place in the file name.
+    """
+    hold: list[str] = []
+    infos: list[str] = []
+    for text in plan.infos:
         cleaned = text.strip()
         if not cleaned or cleaned.startswith("Image sequence:"):
             continue
-        reasons.append(cleaned)
-    return reasons
+        if cleaned == STILL_BEING_WRITTEN:
+            hold.append(cleaned)
+        else:
+            infos.append(cleaned)
+    failures = [text.strip() for text in plan.failures if text and text.strip()]
+    warnings = [text.strip() for text in plan.warnings if text and text.strip()]
+    return hold + failures + warnings + infos
 
 
 def _destination_folder(plan: FilePlan, show: Path) -> str:
-    """Folder under Media, with a trailing backslash. Example: ``SCR01\\``."""
+    """Folder under Media, with a trailing backslash. Example: ``SCR01\\``.
+
+    A held file stays in the drop. The planned path is often ``_REVIEW`` because
+    a half-written file fails other checks, and showing that folder would say
+    the file was copied there.
+    """
+    if plan.action is Action.HOLD:
+        return LEFT_IN_DROP
     media = show / "Media"
     parent = plan.destination_path.parent
     relative: Path | None = None
@@ -507,7 +530,7 @@ def _item_payload(plan: FilePlan, outcome: str | None, outcome_reason: str | Non
         "source": str(plan.source_path),
         "name": plan.source_path.name,
         "action": plan.action.name,
-        "destination": str(plan.destination_path),
+        "destination": None if plan.action is Action.HOLD else str(plan.destination_path),
         "reasons": _reasons(plan),
         "outcome": outcome,
         "outcome_reason": outcome_reason,

@@ -933,7 +933,7 @@ def test_held_file_in_table_and_json() -> None:
         parsed=_match(name),
         specs=None,
         target_screen="SCR01",
-        destination_path=show / "Media" / "SCR01" / name,
+        destination_path=show / "Media" / "_REVIEW" / name,
         action=Action.HOLD,
         infos=[
             STILL_BEING_WRITTEN,
@@ -947,6 +947,10 @@ def test_held_file_in_table_and_json() -> None:
     row = _row_containing(table, "SCR01_Opening")
     assert "Still writing" in row, row
     assert "Still writing…" not in row
+    assert "(left in drop)" in row, row
+    assert "_REVIEW" not in row
+    assert "Still being" in row
+    assert "Pixel format" not in row
     assert "(+1 more)" in row
 
     def unstable(paths, window_sec=None, sleep=None):
@@ -976,6 +980,8 @@ def test_held_file_in_table_and_json() -> None:
                 )
             assert dry_code == 0, dry.err.getvalue()
             assert "Still writing" in dry.out.getvalue()
+            assert "(left in drop)" in dry.out.getvalue()
+            assert "_REVIEW\\" not in dry.out.getvalue()
             assert _intake_logs(real_show) == []
 
             copied = _Capture()
@@ -996,6 +1002,7 @@ def test_held_file_in_table_and_json() -> None:
             assert payload["results"]["copied"] == 0
             assert payload["items"][0]["action"] == "HOLD"
             assert payload["items"][0]["outcome"] == "waiting"
+            assert payload["items"][0]["destination"] is None
             assert "still being written" in payload["message"]
             log_path = Path(payload["log_path"])
             assert log_path.is_file()
@@ -1009,6 +1016,37 @@ def test_held_file_in_table_and_json() -> None:
         finally:
             restore()
     print("PASS  a held file fits the table and is counted in --json")
+
+
+def test_note_column_leads_with_the_rejection() -> None:
+    """Pixel-format info stays behind a rejection so the first note is the one that matters."""
+    from modules.cli_batch import format_plan_table
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    rejection = "DXV (config id 'dxv') is not in the allowed list for this show."
+    picture = "Pixel format rgba, 8-bit, alpha unknown."
+    plan = FilePlan(
+        source_path=Path("SCR01_Backdrop_v01_20261214.mov"),
+        parsed=_match("SCR01_Backdrop_v01_20261214.mov"),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "_REVIEW" / "SCR01_Backdrop_v01_20261214.mov",
+        action=Action.ROUTE_TO_REVIEW,
+        failures=[rejection],
+        infos=[picture],
+    )
+    table = format_plan_table([plan], show, verbose=False, width=80)
+    for line in table.splitlines():
+        assert len(line) <= 80, (len(line), line)
+    row = _row_containing(table, "SCR01_Backdrop")
+    assert "DXV" in row, row
+    assert "Pixel format" not in row
+    assert "(+1 more)" in row
+    loud = format_plan_table([plan], show, verbose=True, width=80)
+    assert picture in loud
+    assert rejection in loud
+    print("PASS  the note column leads with the rejection")
 
 
 def main() -> int:
@@ -1028,6 +1066,7 @@ def main() -> int:
         test_plan_table_details_and_verbose,
         test_plan_table_fits_in_80_columns,
         test_held_file_in_table_and_json,
+        test_note_column_leads_with_the_rejection,
         test_plan_table_prints_on_a_narrow_console,
         test_json_stderr_is_summary_only,
         test_json_verbose_prints_the_plan,

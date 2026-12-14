@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -13,7 +14,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
-from modules.config import ShowConfig, is_flat_intake, is_per_screen_output
+from modules.config import ShowConfig, effective_specs_for_screen, is_flat_intake
 from modules.filename_parser import (
     DEFAULT_TOKENS,
     build_example_filename,
@@ -21,14 +22,36 @@ from modules.filename_parser import (
     example_value_for_token,
 )
 
+_LOGGER = logging.getLogger("smit")
+
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 _TEMPLATE_PATH = _TEMPLATES_DIR / "spec_template.docx"
 
+# Friendly labels for ffprobe and config tokens. Lookup is normalized
+# (lower case, "_" treated as "-"). Unknown tokens stay as written.
 _COLOR_SPACE_NAMES: dict[str, str] = {
-    "bt709": "Rec.709",
-    "bt2020": "Rec.2020",
-    "smpte170m": "Rec.601",
-    "bt470bg": "Rec.601",
+    "bt709": "Rec. 709",
+    "rec709": "Rec. 709",
+    "rec.709": "Rec. 709",
+    "bt2020": "Rec. 2020",
+    "rec2020": "Rec. 2020",
+    "rec.2020": "Rec. 2020",
+    "bt2020nc": "Rec. 2020 (NCL)",
+    "bt2020ncl": "Rec. 2020 (NCL)",
+    "bt2020c": "Rec. 2020 (CL)",
+    "bt2020cl": "Rec. 2020 (CL)",
+    "smpte170m": "Rec. 601",
+    "bt470bg": "Rec. 601",
+    "bt470m": "Rec. 601",
+    "smpte240m": "SMPTE 240M",
+    "gbr": "RGB",
+    "rgb": "RGB",
+    "srgb": "sRGB",
+    "iec61966-2-1": "sRGB",
+    "smpte431": "DCI-P3",
+    "dci-p3": "DCI-P3",
+    "smpte432": "Display P3",
+    "display-p3": "Display P3",
 }
 
 _CODEC_DISPLAY_NAMES: dict[str, str] = {
@@ -53,11 +76,8 @@ _COLOR_RANGE_TEXT: dict[str, str] = {
 
 _LEGACY_PATTERN = "SCR##_ContentSlug_v##_YYYYMMDD.ext"
 _LEGACY_FILENAME_TOKENS = tuple(DEFAULT_TOKENS)
-_TEMPLATE_AUDIO_TEXT = (
-    "48kHz, 24-bit, stereo (2.0). Audio extracted at intake - embed in videos, "
-    "don't deliver separately"
-)
-_TV_RANGE_SUFFIX = "video/legal range (luma 16-235). Not full range"
+_AUDIO_TAIL = "Audio extracted at intake - embed in videos, don't deliver separately"
+_FRAME_RATE_SUFFIX = "must match across all deliverables for this show"
 
 _TOKEN_FORMAT: dict[str, str] = {
     "show_token": "Show identifier token configured for this delivery",
@@ -82,14 +102,67 @@ DEFAULT_SCREEN_NOTES = (
     "screen's exact pixel dimensions"
 )
 
-_NOTES_COLUMN_PLACEHOLDER = "[Optional Notes]"
+
+class SpecGenerationError(Exception):
+    """The delivery spec could not be created. The message is plain English."""
+
+    def __init__(self, message: str, *, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def generate_spec(show_root: Path, config: ShowConfig) -> Path:
     """Fill the spec template from *config* and save to the show root."""
-    if not _TEMPLATE_PATH.exists():
-        raise FileNotFoundError(f"Spec template not found: {_TEMPLATE_PATH}")
+    _require_generatable_config(config)
+    if not _TEMPLATE_PATH.is_file():
+        _LOGGER.error("Spec template is missing: %s", _TEMPLATE_PATH)
+        raise SpecGenerationError(
+            "The delivery spec template is missing, so the document could not be created.",
+            status_code=500,
+        )
+    try:
+        return _write_spec(show_root, config)
+    except SpecGenerationError:
+        raise
+    except OSError as exc:
+        _LOGGER.exception("Could not save the delivery spec in %s", show_root)
+        raise SpecGenerationError(
+            "The delivery spec could not be saved. Check that the show folder is writable and try again.",
+            status_code=500,
+        ) from exc
+    except Exception as exc:
+        _LOGGER.exception("Could not create a delivery spec from the show configuration")
+        raise SpecGenerationError(
+            "The delivery spec could not be created from this show's configuration."
+        ) from exc
 
+
+def _require_generatable_config(config: ShowConfig) -> None:
+    """Refuse a config that cannot fill a spec, before any template work."""
+    problems: list[str] = []
+    name = getattr(config, "show_name", None)
+    if not isinstance(name, str) or not name.strip():
+        problems.append("a show name")
+    if not isinstance(getattr(config, "screens", None), list):
+        problems.append("a screen list")
+    specs = getattr(config, "expected_specs", None)
+    if specs is None or not hasattr(specs, "framerate"):
+        problems.append("expected specs")
+    if getattr(config, "operator", None) is None:
+        problems.append("an operator")
+    if not problems:
+        return
+    _LOGGER.error(
+        "Refusing to build a delivery spec; configuration is missing %s",
+        ", ".join(problems),
+    )
+    raise SpecGenerationError(
+        "This show's configuration is incomplete, so a delivery spec could not be created. "
+        "Add a show name, a screen list, and expected specs, then try again."
+    )
+
+
+def _write_spec(show_root: Path, config: ShowConfig) -> Path:
     doc = docx.Document(str(_TEMPLATE_PATH))
 
     _apply_header_replacements(doc, config)
@@ -149,9 +222,12 @@ def _apply_literal_replacements(doc: docx.Document, config: ShowConfig) -> None:
             _set_paragraph_text_preserve_style(para, pattern)
         elif text.startswith("Full example:"):
             _set_full_example_line(para, example)
-        elif "[Project Name]" in text and "YYYYMMDD" in text:
-            _replace_in_paragraph(para, {"[Project Name]": config.show_name})
+        elif "YYYYMMDD" in text and text.rstrip().endswith("/"):
+            if "[Project Name]" in text:
+                _replace_in_paragraph(para, {"[Project Name]": config.show_name})
             _replace_in_paragraph(para, {"YYYYMMDD": date_compact})
+        elif "are not same content" in text:
+            _replace_in_paragraph(para, {"are not same content": "are not the same content"})
 
 
 def _apply_supplemental_sections(doc: docx.Document, config: ShowConfig) -> None:
@@ -255,20 +331,21 @@ def _write_paragraph_from_template(target, text: str, style_source) -> None:
 
 
 def _update_video_specs_table(table: Table, config: ShowConfig) -> None:
-    """Fill codec, framerate, color space, and audio rows via targeted placeholders."""
+    """Fill codec, framerate, color space, and audio rows from the show config."""
     for row in table.rows:
         if len(row.cells) < 2:
             continue
         label = row.cells[0].text.strip()
         para = row.cells[1].paragraphs[0]
         if label == "Frame Rate":
-            _replace_framerate_cell(para, config)
+            _set_paragraph_text_preserve_style(para, _frame_rate_text(config))
         elif label == "Codec":
-            _replace_in_paragraph(para, {"[Codec]": _format_codec_list(config)})
+            codecs = _format_codec_list(config)
+            _set_paragraph_text_preserve_style(para, codecs or "As agreed with operator")
         elif label == "Color Space":
-            _replace_color_space_cell(para, config)
+            _set_paragraph_text_preserve_style(para, _color_space_text(config))
         elif label == "Audio":
-            _replace_audio_cell(para, config)
+            _set_paragraph_text_preserve_style(para, _audio_text(config))
 
 
 def _rebuild_screens_table(table: Table, config: ShowConfig) -> None:
@@ -286,9 +363,10 @@ def _rebuild_screens_table(table: Table, config: ShowConfig) -> None:
     while len(table.rows) > 1:
         table._tbl.remove(table.rows[-1]._tr)
 
+    video_differs = _video_specs_differ(config)
     for screen in config.screens:
         row = _append_cloned_row(table, template_row)
-        _fill_configured_screen_row(row, screen, template_row)
+        _fill_configured_screen_row(row, screen, template_row, config, video_differs)
 
     scrall_row = (
         _append_cloned_row(table, scrall_template_row)
@@ -298,7 +376,13 @@ def _rebuild_screens_table(table: Table, config: ShowConfig) -> None:
     _fill_scrall_row(scrall_row, scrall_template_row or template_row)
 
 
-def _fill_configured_screen_row(row: _Row, screen, template_row: _Row) -> None:
+def _fill_configured_screen_row(
+    row: _Row,
+    screen,
+    template_row: _Row,
+    config: ShowConfig,
+    video_differs: bool,
+) -> None:
     _write_cell_from_template(row.cells[0], screen.id, template_row.cells[0])
     for placeholder in ("[e.g. House Left]", "[e.g. Center]", "[e.g. House Right]"):
         if placeholder in row.cells[1].text:
@@ -307,7 +391,8 @@ def _fill_configured_screen_row(row: _Row, screen, template_row: _Row) -> None:
     else:
         _write_cell_from_template(row.cells[1], screen.name or "", template_row.cells[1])
     _replace_in_cell(row.cells[2], {"[#### x ####]": screen.resolution or "N/A"})
-    _set_notes_column_placeholder(row.cells[3], template_row.cells[3])
+    note = _notes_for_screen(screen, config, video_differs)
+    _write_cell_from_template(row.cells[3], note, template_row.cells[3])
 
 
 def _fill_scrall_row(row: _Row, template_row: _Row) -> None:
@@ -319,12 +404,7 @@ def _fill_scrall_row(row: _Row, template_row: _Row) -> None:
     else:
         _write_cell_from_template(row.cells[1], "All Screens", template_row.cells[1])
     _replace_in_cell(row.cells[2], {"[#### x ####]": "N/A"})
-    _set_notes_column_placeholder(row.cells[3], template_row.cells[3])
-
-
-def _set_notes_column_placeholder(cell, template_cell) -> None:
-    """Leave the Notes column for manual operator entry after generation."""
-    _write_cell_from_template(cell, _NOTES_COLUMN_PLACEHOLDER, template_cell)
+    _write_cell_from_template(row.cells[3], "", template_row.cells[3])
 
 
 def _fill_optional_screen_notes_paragraph(doc: docx.Document, config: ShowConfig) -> None:
@@ -448,65 +528,192 @@ def _format_codec_list(config: ShowConfig) -> str:
     return ", ".join(preferred)
 
 
-def _replace_framerate_cell(para, config: ShowConfig) -> None:
-    if is_per_screen_output(config):
-        _replace_in_paragraph(
-            para,
-            {
-                "[e.g. 30 / 60 fps]": (
-                    "Varies by screen — see Notes in the Screen Configuration table"
-                ),
-            },
-        )
-        return
-    framerate = config.expected_specs.framerate
-    if framerate is None:
-        _replace_in_paragraph(para, {"[e.g. 30 / 60 fps]": "As agreed with operator"})
-        return
-    _replace_in_paragraph(para, {"[e.g. 30 / 60 fps]": f"{framerate:g}"})
+def _screen_effective_pairs(config: ShowConfig):
+    return [
+        (screen, effective_specs_for_screen(screen, config))
+        for screen in config.screens
+    ]
 
 
-def _replace_color_space_cell(para, config: ShowConfig) -> None:
-    if is_per_screen_output(config):
-        _set_paragraph_text_preserve_style(
-            para,
-            "Varies by screen — see Notes in the Screen Configuration table",
-        )
-        return
-    color_space = config.expected_specs.color_space
-    color_range = config.expected_specs.color_range
-    label = _color_space_label(color_space) if color_space else "As agreed with operator"
-    _replace_in_paragraph(para, {"[Color Space]": label})
-    if color_range == "pc":
-        _replace_in_paragraph(para, {_TV_RANGE_SUFFIX: _COLOR_RANGE_TEXT["pc"]})
+def _video_specs_differ(config: ShowConfig) -> bool:
+    signatures = [
+        (eff.framerate, eff.color_space, eff.color_range)
+        for _screen, eff in _screen_effective_pairs(config)
+    ]
+    return len(set(signatures)) > 1
 
 
-def _replace_audio_cell(para, config: ShowConfig) -> None:
-    sample_rate = config.expected_specs.audio_sample_rate
-    channels = config.expected_specs.audio_channels
-    if sample_rate is None and channels is None:
-        return
-    rate_khz = f"{sample_rate // 1000}kHz" if sample_rate else "As agreed"
-    channel_text = _audio_channels_label(channels) if channels else "As agreed"
-    _set_paragraph_text_preserve_style(
-        para,
-        f"{rate_khz}, 24-bit, {channel_text}. Audio extracted at intake - embed in "
-        "videos, don't deliver separately",
+def _frame_rate_text(config: ShowConfig) -> str:
+    pairs = _screen_effective_pairs(config)
+    if not pairs:
+        return _single_frame_rate(config.expected_specs.framerate)
+    rates = [eff.framerate for _screen, eff in pairs]
+    if len(set(rates)) == 1:
+        return _single_frame_rate(rates[0])
+    parts = []
+    for screen, eff in pairs:
+        shown = _format_framerate(eff.framerate) if eff.framerate is not None else "as agreed"
+        parts.append(f"{screen.id}: {shown}")
+    return "; ".join(parts)
+
+
+def _single_frame_rate(framerate: float | None) -> str:
+    body = _format_framerate(framerate) if framerate is not None else "As agreed with operator"
+    return f"{body} - {_FRAME_RATE_SUFFIX}"
+
+
+def _color_space_text(config: ShowConfig) -> str:
+    pairs = _screen_effective_pairs(config)
+    if not pairs:
+        specs = config.expected_specs
+        return _uniform_color_text(specs.color_space, specs.color_range)
+    signatures = [(eff.color_space, eff.color_range) for _screen, eff in pairs]
+    if len(set(signatures)) == 1:
+        space, color_range = signatures[0]
+        return _uniform_color_text(space, color_range)
+    return "; ".join(
+        f"{screen.id}: {_color_list_phrase(eff)}" for screen, eff in pairs
     )
+
+
+def _uniform_color_text(color_space: str | None, color_range: str | None) -> str:
+    label = _color_space_label(color_space) if color_space else "As agreed with operator"
+    if color_range == "tv":
+        return f"{label} - {_COLOR_RANGE_TEXT['tv']}"
+    if color_range == "pc":
+        return f"{label} - {_COLOR_RANGE_TEXT['pc']}"
+    if color_range:
+        return f"{label} - {color_range}"
+    return label
+
+
+def _color_list_phrase(eff) -> str:
+    range_label = _short_color_range(eff.color_range)
+    if not eff.color_space and not range_label:
+        return "as agreed"
+    if not eff.color_space:
+        return range_label or "as agreed"
+    label = _color_space_label(eff.color_space)
+    if range_label:
+        return f"{label}, {range_label}"
+    return label
+
+
+def _audio_text(config: ShowConfig) -> str:
+    pieces = _show_audio_pieces(config.expected_specs)
+    head = "As agreed with operator" if pieces is None else ", ".join(pieces)
+    exceptions = []
+    for screen in config.screens:
+        parts = _audio_override_parts(screen, config)
+        if parts:
+            exceptions.append(f"{screen.id}: {', '.join(parts)}")
+    if exceptions:
+        return f"{head}. {'; '.join(exceptions)}. {_AUDIO_TAIL}"
+    return f"{head}. {_AUDIO_TAIL}"
+
+
+def _show_audio_pieces(specs) -> list[str] | None:
+    rate = specs.audio_sample_rate
+    channels = specs.audio_channels
+    depth = _configured_bit_depth(specs)
+    if rate is None and channels is None and depth is None:
+        return None
+    pieces: list[str] = []
+    if rate is not None:
+        pieces.append(_format_sample_rate(rate))
+    else:
+        pieces.append("sample rate as agreed")
+    if depth is not None:
+        pieces.append(f"{depth}-bit")
+    if channels is not None:
+        pieces.append(_audio_channels_label(channels))
+    else:
+        pieces.append("channel count as agreed")
+    return pieces
+
+
+def _audio_override_parts(screen, config: ShowConfig) -> list[str]:
+    override = getattr(screen, "expected_specs", None)
+    if override is None:
+        return []
+    show = config.expected_specs
+    parts: list[str] = []
+    rate = override.audio_sample_rate
+    channels = override.audio_channels
+    if rate is not None and rate != show.audio_sample_rate:
+        parts.append(_format_sample_rate(rate))
+    if channels is not None and channels != show.audio_channels:
+        parts.append(_audio_channels_label(channels))
+    return parts
+
+
+def _notes_for_screen(screen, config: ShowConfig, video_differs: bool) -> str:
+    parts: list[str] = []
+    if video_differs:
+        eff = effective_specs_for_screen(screen, config)
+        if eff.framerate is not None:
+            parts.append(_format_framerate(eff.framerate))
+        if eff.color_space:
+            parts.append(_color_space_label(eff.color_space))
+        range_label = _short_color_range(eff.color_range)
+        if range_label:
+            parts.append(range_label)
+        if not parts:
+            parts.append("As agreed with operator")
+    parts.extend(_audio_override_parts(screen, config))
+    return ", ".join(parts)
+
+
+def _format_framerate(value: float) -> str:
+    return f"{value:g} fps"
+
+
+def _format_sample_rate(sample_rate: int) -> str:
+    if sample_rate % 1000 == 0:
+        text = str(sample_rate // 1000)
+    else:
+        text = f"{sample_rate / 1000:.3f}".rstrip("0").rstrip(".")
+    return f"{text} kHz"
+
+
+def _configured_bit_depth(specs) -> int | None:
+    value = getattr(specs, "audio_bit_depth", None)
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        _LOGGER.warning(
+            "Ignoring audio bit depth %r because it is not a positive whole number",
+            value,
+        )
+        return None
+    return value
+
+
+def _short_color_range(value: str | None) -> str | None:
+    if not value:
+        return None
+    if value == "tv":
+        return "legal range"
+    if value == "pc":
+        return "full range"
+    return str(value)
 
 
 def _codec_display_name(codec_id: str) -> str:
     return _CODEC_DISPLAY_NAMES.get(codec_id, codec_id.replace("_", " ").title())
 
 
+def _normalize_color_key(value: str) -> str:
+    return value.strip().lower().replace(" ", "").replace("_", "-")
+
+
 def _color_space_label(value: str | None) -> str:
-    if not value:
+    if value is None:
         return "As agreed with operator"
-    return _COLOR_SPACE_NAMES.get(value, value)
-
-
-def _color_range_label(value: str) -> str:
-    return _COLOR_RANGE_TEXT.get(value, value)
+    raw = str(value).strip()
+    if not raw:
+        return "As agreed with operator"
+    return _COLOR_SPACE_NAMES.get(_normalize_color_key(raw), raw)
 
 
 def _audio_channels_label(channels: int) -> str:
@@ -619,31 +826,28 @@ def _replace_in_paragraph(para, replacements: dict[str, str], count: int = 0) ->
 
 
 def _replace_once_multirun(para, old: str, new: str) -> bool:
-    """Replace one occurrence across runs without collapsing paragraph formatting."""
+    """Replace the first occurrence, including one split across runs.
+
+    A later run that happens to hold the whole token must not win over an
+    earlier token that Word split. That swap was writing the show date into
+    Delivery Target and leaving Show Date as a placeholder.
+    """
     runs = para.runs
-    if not runs:
-        if old in para.text:
-            para.add_run(para.text.replace(old, new, 1))
-            return True
-        return False
-
-    for run in runs:
-        if old in run.text:
-            run.text = run.text.replace(old, new, 1)
-            return True
-
     full = para.text
     start = full.find(old)
     if start == -1:
         return False
     end = start + len(old)
+    if not runs:
+        para.add_run(full[:start] + new + full[end:])
+        return True
 
     offsets: list[tuple[int, int]] = []
     for run_index, run in enumerate(runs):
         for char_index in range(len(run.text)):
             offsets.append((run_index, char_index))
 
-    if not offsets or end > len(offsets):
+    if end > len(offsets):
         return False
 
     start_run, start_char = offsets[start]

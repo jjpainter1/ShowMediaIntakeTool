@@ -131,7 +131,7 @@ jobs:
           cargo check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Existing lint errors (the tree currently reports 10). Keep the step
+      # Existing lint errors (the tree currently reports 9). Keep the step
       # visible without failing CI until those are fixed.
       - name: Frontend lint
         continue-on-error: true

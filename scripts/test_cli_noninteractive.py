@@ -920,6 +920,97 @@ def test_glyphs_do_not_crash_on_cp1252() -> None:
     print("PASS  warning and success marks survive a cp1252 console")
 
 
+def test_held_file_in_table_and_json() -> None:
+    """A growing file is a short table label, a summary count, and results.waiting."""
+    from modules.cli_batch import format_plan_table
+    from modules.file_stability import STILL_BEING_WRITTEN, StabilityResult
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    name = "SCR01_OpeningNightTransfer_v01_20260618.mov"
+    plan = FilePlan(
+        source_path=Path(name),
+        parsed=_match(name),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "SCR01" / name,
+        action=Action.HOLD,
+        infos=[
+            STILL_BEING_WRITTEN,
+            "Pixel format yuv422p10le, 10-bit, no alpha channel.",
+        ],
+    )
+    table = format_plan_table([plan], show, verbose=False, width=80)
+    table.encode("cp1252")
+    for line in table.splitlines():
+        assert len(line) <= 80, (len(line), line)
+    row = _row_containing(table, "SCR01_Opening")
+    assert "Still writing" in row, row
+    assert "Still writing…" not in row
+    assert "(+1 more)" in row
+
+    def unstable(paths, window_sec=None, sleep=None):
+        del window_sec, sleep
+        return {
+            str(path): StabilityResult(False, STILL_BEING_WRITTEN, "size 1 -> 2")
+            for path in paths
+        }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        restore = _quiet_data_root(root)
+        try:
+            real_show = _write_show(root)
+            source = root / "delivery"
+            clip = "SCR01_Opening_v01_20260618.mov"
+            _plant(source / clip, b"still-growing")
+            dry = _Capture()
+            with (
+                _patches()[0],
+                _patches()[1],
+                _patches()[2],
+                patch("modules.intake.assess_stability", side_effect=unstable),
+            ):
+                dry_code = dry.run(
+                    ["intake", "--show", str(real_show), "--source", str(source), "--dry-run"]
+                )
+            assert dry_code == 0, dry.err.getvalue()
+            assert "Still writing" in dry.out.getvalue()
+            assert _intake_logs(real_show) == []
+
+            copied = _Capture()
+            with (
+                _patches()[0],
+                _patches()[1],
+                _patches()[2],
+                patch("modules.intake.assess_stability", side_effect=unstable),
+            ):
+                code = copied.run(
+                    ["intake", "--show", str(real_show), "--source", str(source), "--yes", "--json"]
+                )
+            assert code == 0, copied.err.getvalue()
+            payload = json.loads(copied.out.getvalue())
+            assert payload["exit_code"] == 0
+            assert payload["results"]["waiting"] == 1
+            assert payload["results"]["failed"] == 0
+            assert payload["results"]["copied"] == 0
+            assert payload["items"][0]["action"] == "HOLD"
+            assert payload["items"][0]["outcome"] == "waiting"
+            assert "still being written" in payload["message"]
+            log_path = Path(payload["log_path"])
+            assert log_path.is_file()
+            assert log_path in _intake_logs(real_show)
+            stderr = [line for line in copied.err.getvalue().splitlines() if line.strip()]
+            assert len(stderr) == 1, stderr
+            assert "1 still being written" in stderr[0]
+            assert "Copy finished" not in copied.err.getvalue()
+            assert "Log:" not in copied.err.getvalue()
+            assert not (real_show / "Media" / "SCR01" / clip).exists()
+        finally:
+            restore()
+    print("PASS  a held file fits the table and is counted in --json")
+
+
 def main() -> int:
     tests = [
         test_no_args_stays_interactive,
@@ -936,6 +1027,7 @@ def main() -> int:
         test_plan_table_is_one_row_per_file,
         test_plan_table_details_and_verbose,
         test_plan_table_fits_in_80_columns,
+        test_held_file_in_table_and_json,
         test_plan_table_prints_on_a_narrow_console,
         test_json_stderr_is_summary_only,
         test_json_verbose_prints_the_plan,

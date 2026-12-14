@@ -126,6 +126,7 @@ It is not copied and not sent to `_REVIEW`.
 
 - Plan action `HOLD`.
 - Info line: `Still being written. Run intake again when the transfer finishes.`
+- The command-line plan table labels that row `Still writing`, short enough to stay intact at 80 columns. The summary line counts those files. `--json` adds `results.waiting` and keeps stderr to the one summary line. Exit codes stay 0–6, and `--dry-run` still exits 0.
 - A probe error on that file is logged and removed from the failure list. The operator sees the transfer sentence, not a traceback and not "could not read metadata". Other real failures (a bad name, a codec the show rejects) stay on the plan as text, but the action stays `HOLD` so nothing is copied.
 - Execute checks again, with the same window, for every file that would otherwise be copied. A file that grew after a clean scan becomes `HOLD` at execute time.
 

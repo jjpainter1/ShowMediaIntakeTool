@@ -1805,7 +1805,11 @@ def _copy_planned_items(
                     job_bytes_total=job_bytes_total,
                 )
             )
-            print(f"  {representative.name} ... {Fore.YELLOW}WAITING{Style.RESET_ALL} — {reason}")
+            if announce:
+                print(
+                    f"  {representative.name} ... "
+                    f"{Fore.YELLOW}WAITING{Style.RESET_ALL} — {reason}"
+                )
             continue
 
         if id(plan) in preflight_failures:

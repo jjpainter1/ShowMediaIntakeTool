@@ -62,6 +62,7 @@ _ACTION_WORDS = {
     Action.COPY_WITH_WARNING: "Copy, with a warning",
     Action.ROUTE_TO_REVIEW: "Send to _REVIEW",
     Action.SKIP_IDENTICAL: "Already delivered, skip",
+    Action.HOLD: "Still writing",
 }
 
 
@@ -184,7 +185,14 @@ def _error_payload(command: str, show: Path, message: str, code: int) -> dict:
 
 
 def _empty_results() -> dict:
-    return {"copied": 0, "skipped": 0, "routed_to_review": 0, "failed": 0, "failures": []}
+    return {
+        "copied": 0,
+        "skipped": 0,
+        "routed_to_review": 0,
+        "failed": 0,
+        "waiting": 0,
+        "failures": [],
+    }
 
 
 def _show_root_error(show: Path) -> str | None:
@@ -543,6 +551,7 @@ def _summary_payload(
             "skipped": len(result.skipped),
             "routed_to_review": len(result.routed_to_review),
             "failed": len(result.copy_failures),
+            "waiting": len(result.waiting),
             "failures": [
                 {"source": str(src), "reason": reason} for src, reason in result.copy_failures
             ],
@@ -745,7 +754,8 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
     failed = len(result.copy_failures)
     summary = (
         f"{len(result.copied)} copied, {len(result.skipped)} already delivered, "
-        f"{review_count} sent to _REVIEW, {failed} failed."
+        f"{review_count} sent to _REVIEW, {len(result.waiting)} still being written, "
+        f"{failed} failed."
     )
     print_blank()
     print_info(summary)
@@ -761,7 +771,15 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
         print_warning(message)
         code = EXIT_REVIEW
     else:
-        message = "Copy finished."
+        waiting = len(result.waiting)
+        if waiting:
+            noun = "file" if waiting == 1 else "files"
+            verb = "was" if waiting == 1 else "were"
+            message = (
+                f"Copy finished. {waiting} {noun} still being written {verb} left in place."
+            )
+        else:
+            message = "Copy finished."
         if not args.json:
             print_success(message)
         code = EXIT_OK

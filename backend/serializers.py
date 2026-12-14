@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from modules.ffprobe_wrapper import MediaSpecs, codec_tag_to_identifier
+from modules.ffprobe_wrapper import MediaSpecs
+from modules.media_validation import codec_display_label, identify_codec
 from modules.filename_parser import FullMatch, NoMatch, PartialMatch, ParsedFilename
 from modules.intake import Action, ConflictInfo, ExecutionResult, FilePlan
 from modules.setup import StaleFolder
@@ -56,16 +57,29 @@ def _parse_result_from_dict(data: dict):
 def _specs_to_dict(specs: MediaSpecs | None) -> dict | None:
     if specs is None:
         return None
-    codec_id = None
-    if specs.codec_tag:
-        codec_id = codec_tag_to_identifier(specs.codec_tag) or specs.codec_tag
-    elif specs.codec_name:
-        codec_id = specs.codec_name
+    codec_id = specs.codec_id or identify_codec(specs.codec_name, specs.profile, specs.codec_tag)
+    if codec_id is None:
+        if specs.codec_tag:
+            codec_id = specs.codec_tag
+        elif specs.codec_name:
+            codec_id = specs.codec_name
+    label = specs.codec_label or codec_display_label(
+        codec_id,
+        profile=specs.profile,
+        codec_name=specs.codec_name,
+    )
     return {
         "width": specs.width,
         "height": specs.height,
         "framerate": specs.framerate,
         "codec": codec_id,
+        "codec_label": label,
+        "profile": specs.profile,
+        "pix_fmt": specs.pix_fmt,
+        "bit_depth": specs.bit_depth,
+        "has_alpha": specs.has_alpha,
+        "variable_frame_rate": specs.variable_frame_rate,
+        "avg_framerate": specs.avg_framerate,
         "media_kind": specs.media_kind,
         "probe_succeeded": specs.probe_succeeded,
         "probe_error": specs.probe_error,
@@ -89,6 +103,14 @@ def _specs_from_dict(data: dict | None) -> MediaSpecs | None:
         media_kind=data.get("media_kind", "video"),
         probe_succeeded=bool(data.get("probe_succeeded", True)),
         probe_error=data.get("probe_error"),
+        profile=data.get("profile"),
+        pix_fmt=data.get("pix_fmt"),
+        bit_depth=data.get("bit_depth"),
+        has_alpha=data.get("has_alpha"),
+        codec_id=data.get("codec"),
+        codec_label=data.get("codec_label"),
+        avg_framerate=data.get("avg_framerate"),
+        variable_frame_rate=bool(data.get("variable_frame_rate", False)),
     )
 
 
@@ -273,6 +295,7 @@ def execution_result_to_dict(result: ExecutionResult) -> dict:
             {"source_path": str(src), "reason": reason}
             for src, reason in result.copy_failures
         ],
+        "waiting": [str(p) for p in result.waiting],
         "items": [
             {
                 "source": str(item.source),

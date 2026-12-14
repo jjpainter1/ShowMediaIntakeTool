@@ -20,6 +20,10 @@ import cli_intake
 from modules.ffprobe_wrapper import MediaSpecs
 from modules.filename_parser import FullMatch, ParsedFilename
 from modules.intake_lock import show_intake_lock
+import modules.file_stability as file_stability
+
+# Keep the suite fast. The growing-file test sets its own window.
+file_stability.STABILITY_WINDOW_SEC = 0.0
 
 
 def _app_version() -> str:

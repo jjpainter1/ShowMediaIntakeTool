@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,51 +13,28 @@ if TYPE_CHECKING:
     from modules.config import ShowConfig
 
 from modules.media_formats import derive_media_kind
+from modules.media_validation import (
+    CODEC_TAG_MAP,
+    codec_display_label,
+    codec_tag_to_identifier,
+    get_known_codecs,
+    identify_codec,
+    resolve_alpha,
+    resolve_bit_depth,
+    variable_frame_rate_reason,
+)
 
-# ---------------------------------------------------------------------------
-# Codec tag mapping  (DESIGN-V2.md §5.6)
-# ---------------------------------------------------------------------------
+logger = logging.getLogger("smit.ffprobe")
 
-# Maps ffprobe codec_tag_string (lower-cased) -> config identifier.
-# codec_tag_to_identifier normalises the tag before lookup, so mixed-case
-# tags from ffprobe (e.g. "AVdh", "WMV3") are matched correctly.
-CODEC_TAG_MAP: dict[str, str] = {
-    # ProRes family
-    "apco": "prores_422_proxy",
-    "apcs": "prores_422_lt",
-    "apcn": "prores_422",
-    "apch": "prores_422_hq",
-    "ap4h": "prores_4444",
-    "ap4x": "prores_4444_xq",
-    # NotchLC
-    "nclc": "notchlc",
-    # H.264 / AVC
-    "avc1": "h264",
-    # H.265 / HEVC (two common variants)
-    "hvc1": "h265",
-    "hev1": "h265",
-    # DNxHD / DNxHR (two tag variants)
-    "avdh": "dnxhd",
-    "avd1": "dnxhd",
-    # MPEG-4
-    "mp4v": "mpeg4",
-    # Windows Media Video 9
-    "wmv3": "wmv3",
-}
-
-
-def codec_tag_to_identifier(tag: str) -> str | None:
-    """Return the config identifier for a codec_tag_string, or None if unknown."""
-    return CODEC_TAG_MAP.get(tag.lower())
-
-
-def get_known_codecs() -> list[str]:
-    """Return a sorted list of unique codec identifiers known to this tool.
-
-    Used by the Config Editor's codec-add dropdown to populate the list of
-    recognised codec identifiers.
-    """
-    return sorted(set(CODEC_TAG_MAP.values()))
+__all__ = [
+    "CODEC_TAG_MAP",
+    "MediaSpecs",
+    "check_ffprobe_available",
+    "codec_tag_to_identifier",
+    "get_known_codecs",
+    "probe_file",
+    "specs_from_ffprobe_data",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +61,17 @@ class MediaSpecs:
     probe_succeeded:  bool
     probe_error:      str   | None
     media_kind: str = "video"  # video | image | image_sequence | unknown
+    # Filled by media_validation. Defaults keep older constructors working.
+    profile: str | None = None
+    pix_fmt: str | None = None
+    bit_depth: int | None = None
+    has_alpha: bool | None = None
+    codec_id: str | None = None
+    codec_label: str | None = None
+    avg_framerate: float | None = None
+    variable_frame_rate: bool = False
+    vfr_reason: str | None = None
+    nb_frames: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -148,51 +137,92 @@ def probe_file(
     except json.JSONDecodeError as exc:
         return empty(f"Could not parse ffprobe output: {exc}")
 
+    return specs_from_ffprobe_data(data, path=path, config=config, sequence=sequence)
+
+
+def specs_from_ffprobe_data(
+    data: dict,
+    *,
+    path: Path | None = None,
+    config: ShowConfig | None = None,
+    sequence: bool = False,
+) -> MediaSpecs:
+    """Build MediaSpecs from ffprobe's JSON. Used by probe_file and by tests."""
     streams = data.get("streams", [])
-    fmt     = data.get("format", {})
+    fmt = data.get("format", {})
 
     video_stream = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
 
-    # --- Video fields ---
-    width = height = framerate = None
+    width = height = framerate = avg_framerate = None
     codec_name = codec_tag = color_space = color_range = None
+    profile = pix_fmt = None
+    bit_depth = None
+    nb_frames = None
 
     if video_stream:
-        width  = _int_or_none(video_stream.get("width"))
+        width = _int_or_none(video_stream.get("width"))
         height = _int_or_none(video_stream.get("height"))
-        framerate   = _parse_framerate(video_stream.get("r_frame_rate"))
-        codec_name  = video_stream.get("codec_name") or None
-        raw_tag     = video_stream.get("codec_tag_string", "")
+        framerate = _parse_framerate(video_stream.get("r_frame_rate"))
+        avg_framerate = _parse_framerate(video_stream.get("avg_frame_rate"))
+        codec_name = video_stream.get("codec_name") or None
+        profile = _clean_profile(video_stream.get("profile"))
+        raw_tag = video_stream.get("codec_tag_string", "")
         # ffprobe emits "[0][0][0][0]" when the codec has no registered 4CC
-        codec_tag   = raw_tag if (raw_tag and not raw_tag.startswith("[")) else None
+        codec_tag = raw_tag if (raw_tag and not str(raw_tag).startswith("[")) else None
         color_space = video_stream.get("color_space") or None
         color_range = video_stream.get("color_range") or None
+        pix_fmt = video_stream.get("pix_fmt") or None
+        bit_depth = resolve_bit_depth(video_stream.get("bits_per_raw_sample"), pix_fmt)
+        nb_frames = _positive_int(video_stream.get("nb_frames"))
 
-    # --- Audio fields ---
     audio_sample_rate = audio_channels = None
-
     if audio_stream:
         audio_sample_rate = _int_or_none(audio_stream.get("sample_rate"))
-        audio_channels    = _int_or_none(audio_stream.get("channels"))
+        audio_channels = _int_or_none(audio_stream.get("channels"))
 
-    # --- Duration (prefer format-level, fall back to video stream) ---
     duration_seconds = _float_or_none(fmt.get("duration"))
     if duration_seconds is None and video_stream:
         duration_seconds = _float_or_none(video_stream.get("duration"))
 
+    codec_id = identify_codec(codec_name, profile, codec_tag)
+    codec_label = codec_display_label(codec_id, profile=profile, codec_name=codec_name)
+    has_alpha = resolve_alpha(pix_fmt, codec_id) if video_stream else None
+
     media_kind = "unknown"
-    if config is not None:
+    if config is not None and path is not None:
         media_kind = derive_media_kind(
             path,
             config,
             codec_name=codec_name,
             sequence=sequence,
         )
-    elif codec_name and codec_name.lower() in {"png", "jpeg", "mjpeg", "tiff", "tga", "exr", "bmp", "gif"}:
+    elif codec_name and codec_name.lower() in {"png", "jpeg", "mjpeg", "tiff", "tga", "exr", "bmp", "gif", "webp", "apng"}:
         media_kind = "image"
+    elif sequence:
+        media_kind = "image_sequence"
     else:
-        media_kind = "video"
+        media_kind = "video" if video_stream else "unknown"
+
+    vfr_reason = None
+    variable = False
+    if media_kind == "video":
+        vfr_reason = variable_frame_rate_reason(
+            framerate,
+            avg_framerate,
+            nb_frames,
+            duration_seconds,
+        )
+        variable = vfr_reason is not None
+        if variable:
+            logger.info(
+                "Variable frame rate path=%s r=%s avg=%s frames=%s duration=%s",
+                path,
+                framerate,
+                avg_framerate,
+                nb_frames,
+                duration_seconds,
+            )
 
     return MediaSpecs(
         width=width,
@@ -208,6 +238,16 @@ def probe_file(
         media_kind=media_kind,
         probe_succeeded=True,
         probe_error=None,
+        profile=profile,
+        pix_fmt=pix_fmt,
+        bit_depth=bit_depth,
+        has_alpha=has_alpha,
+        codec_id=codec_id,
+        codec_label=codec_label,
+        avg_framerate=avg_framerate,
+        variable_frame_rate=variable,
+        vfr_reason=vfr_reason,
+        nb_frames=nb_frames,
     )
 
 
@@ -216,6 +256,7 @@ def probe_file(
 # ---------------------------------------------------------------------------
 
 def _empty_specs(error: str) -> MediaSpecs:
+    logger.info("ffprobe failed: %s", error)
     return MediaSpecs(
         width=None, height=None, framerate=None,
         codec_name=None, codec_tag=None,
@@ -229,8 +270,11 @@ def _empty_specs(error: str) -> MediaSpecs:
 
 
 def _parse_framerate(value: str | None) -> float | None:
-    """Parse a framerate string such as '30/1' or '30000/1001' into a float."""
-    if not value:
+    """Parse a framerate string such as '30/1' or '30000/1001' into a float.
+
+    '0/0' and other non-positive rates are missing, not a real rate.
+    """
+    if not value or value == "N/A":
         return None
     try:
         if "/" in value:
@@ -238,10 +282,30 @@ def _parse_framerate(value: str | None) -> float | None:
             den_int = int(den)
             if den_int == 0:
                 return None
-            return round(int(num) / den_int, 6)
-        return float(value)
+            rate = round(int(num) / den_int, 6)
+        else:
+            rate = float(value)
     except (ValueError, ZeroDivisionError):
         return None
+    if rate <= 0:
+        return None
+    return rate
+
+
+def _clean_profile(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"unknown", "n/a", "-99", "-1"}:
+        return None
+    return text
+
+
+def _positive_int(value: object) -> int | None:
+    number = _int_or_none(value)
+    if number is None or number <= 0:
+        return None
+    return number
 
 
 def _int_or_none(value: object) -> int | None:

@@ -44,6 +44,10 @@ from modules.intake import (
 from modules.intake_lock import IntakeBusyError, show_intake_lock
 from modules.config import load_config
 from modules.media_formats import group_image_sequence_paths
+import modules.file_stability as file_stability
+
+# The production check waits 2 seconds. These tests use files that are already still.
+file_stability.STABILITY_WINDOW_SEC = 0.0
 
 
 def _base_config(mode: str = "routed", *, screens: list | None = None, stills: bool = False) -> dict:

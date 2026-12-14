@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from modules.config import ConfigInvalidError, ConfigNotFoundError, load_config
 from modules.setup import open_with_default_app
-from modules.spec_generator import generate_spec
+from modules.spec_generator import SpecGenerationError, generate_spec
 
 router = APIRouter(prefix="/spec", tags=["spec"])
 
@@ -42,10 +42,15 @@ def generate_spec_endpoint(body: GenerateSpecBody) -> dict:
 
     try:
         output_path = generate_spec(show_root, config)
+    except SpecGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except FileNotFoundError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     except OSError as exc:
-        raise HTTPException(status_code=500, detail=f"Could not write spec document: {exc}") from exc
+        raise HTTPException(
+            status_code=500,
+            detail="The delivery spec could not be saved. Check that the show folder is writable and try again.",
+        ) from exc
 
     return {
         "path": str(show_root),

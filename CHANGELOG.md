@@ -16,6 +16,14 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - Pixel format, bit depth, and alpha are reported as information. They do not change where a file is copied. A future config setting could require or reject alpha.
 - A file that is still growing, or a partial download name (`.tmp`, `.part`, `.crdownload`, `~$`, `.dropbox.cache`), is not copied. The operator is asked to run intake again when the transfer finishes. That is not a failed copy, and the command-line exit codes are unchanged.
 
+### Fixed
+
+- The delivery spec states each screen's frame rate and color when screens differ. It no longer tells vendors to check a Notes column that only said "[Optional Notes]".
+- Sample rates print as 44.1 kHz, 48 kHz, and 96 kHz. Bit depth is included only when `expected_specs.audio_bit_depth` is set.
+- Common color-space names such as bt2020nc print as Rec. 2020 (NCL). An unknown name is left as written.
+- Show Date is the show's date, and the delivery folder name uses that date. Delivery Target stays blank for the operator to fill in. The codec cell no longer keeps the template's "Additional Info goes here" placeholder.
+- A show with no screens does not get a delivery spec. The screen says to add at least one screen in Config. Screen numbering is "from the audience's view, left to right, starting with the screen furthest away", and the cloud-delivery line says "please".
+
 ## 2.2.2 - 2026-12-14
 
 A copy no longer replaces a file that is already in the show, the app finds its own backend without stopping another program on port 18080, and one intake can be run from the command line without the menu.

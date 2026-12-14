@@ -138,6 +138,8 @@ class ExpectedSpecs:
     color_range: str | None
     audio_sample_rate: int | None
     audio_channels: int | None
+    # Optional. The editor does not set this. Printed on the delivery spec only when present.
+    audio_bit_depth: int | None = None
 
 
 @dataclass
@@ -193,6 +195,20 @@ def _opt_float(v: object) -> float | None:
 
 def _opt_int(v: object) -> int | None:
     return int(v) if v is not None else None  # type: ignore[arg-type]
+
+
+def _parse_audio_bit_depth(specs: dict) -> int | None:
+    """Read optional expected_specs.audio_bit_depth. Missing and null mean unset."""
+    if "audio_bit_depth" not in specs:
+        return None
+    value = specs.get("audio_bit_depth")
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigInvalidError(
+            "Audio bit depth must be a whole number such as 16, 24, or 32, or be left out."
+        )
+    return value
 
 
 def _validate_spec_overrides(specs: dict, label: str) -> None:
@@ -533,6 +549,7 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
     # Expected specs — null is allowed (means N/A); only validate type when non-null
     specs = _require(data, "expected_specs")
     _validate_spec_overrides(specs, "expected_specs")
+    _parse_audio_bit_depth(specs)
 
     # Intake mode (optional; defaults to routed)
     if "intake" in data:
@@ -771,6 +788,7 @@ def _build_show_config(data: dict) -> ShowConfig:
             color_range=sd.get("color_range"),
             audio_sample_rate=_opt_int(sd.get("audio_sample_rate")),
             audio_channels=_opt_int(sd.get("audio_channels")),
+            audio_bit_depth=_parse_audio_bit_depth(sd),
         ),
         expected_codecs=list(expected_codecs) if isinstance(expected_codecs, list) else [],
         preferred_codecs=list(preferred_codecs) if isinstance(preferred_codecs, list) else [],

@@ -97,7 +97,9 @@ scripts\npm-dev.cmd
 # or: $env:SMIT_PYTHON = that path, then run the script with no arguments
 ```
 
-Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, `scripts\test_intake_safety.py`, and `scripts\test_runtime_discovery.py`. Frontend checks: `npm test` in `frontend` (vitest).
+Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, `scripts\test_intake_safety.py`, `scripts\test_spec_generator.py`, and `scripts\test_runtime_discovery.py`. Frontend checks: `npm test` in `frontend` (vitest).
+
+Delivery-spec wording is defined in [docs/specs/spec-sheet-accuracy.md](docs/specs/spec-sheet-accuracy.md). `scripts\test_spec_generator.py` builds sample documents and reads the cell text back.
 
 To simulate a crash after a config file has been written but before it replaces the live file, set `SMIT_ENABLE_FAULTS=1` and `SMIT_FAULT=config_before_replace`. The process exits after the temporary file is flushed. The next save removes that leftover part file. Leave both variables unset in normal use.
 

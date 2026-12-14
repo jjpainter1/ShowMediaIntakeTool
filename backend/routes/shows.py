@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
@@ -46,6 +45,7 @@ class ShowSummaryOut(BaseModel):
     show_name: str
     preset: str | None
     schema_version: int | None
+    config_notes: list[str] = Field(default_factory=list)
 
 
 class CreateShowBody(BaseModel):
@@ -88,7 +88,15 @@ def _config_http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=400, detail=str(exc))
     if isinstance(exc, ConfigError):
         return HTTPException(status_code=409, detail=str(exc))
-    raise exc
+    import logging
+
+    from modules.logsetup import unexpected_error_message
+
+    logging.getLogger("smit.config").exception("Unexpected config error")
+    return HTTPException(
+        status_code=400,
+        detail=unexpected_error_message("loading the show config"),
+    )
 
 
 @router.get("/recent-shows", response_model=list[RecentShowOut])
@@ -114,9 +122,9 @@ def load_show(path: str = Query(..., description="Absolute path to show root")) 
         raise HTTPException(status_code=404, detail="show_config.json not found in folder.")
 
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid JSON: {exc}") from exc
+        raw = read_config_dict(show_root)
+    except Exception as exc:
+        raise _config_http_error(exc) from exc
 
     if is_v1_config(raw):
         raise HTTPException(
@@ -137,6 +145,7 @@ def load_show(path: str = Query(..., description="Absolute path to show root")) 
         show_name=config.show_name,
         preset=config.preset,
         schema_version=config.schema_version,
+        config_notes=list(config.load_notes),
     )
 
 
@@ -163,7 +172,7 @@ def show_dashboard(path: str = Query(..., description="Absolute path to show roo
     show_root = _resolve_show_root(path)
     try:
         config = load_config(show_root)
-    except (ConfigInvalidError, ConfigNotFoundError) as exc:
+    except Exception as exc:
         raise _config_http_error(exc) from exc
 
     snapshot = gather_snapshot(show_root, config)
@@ -171,6 +180,7 @@ def show_dashboard(path: str = Query(..., description="Absolute path to show roo
         **snapshot_to_dict(snapshot),
         "show_name": config.show_name,
         "show_date": config.show_date,
+        "config_notes": list(config.load_notes),
     }
 
 
@@ -238,7 +248,7 @@ def put_show_config(body: ConfigSaveBody) -> dict:
     show_root = _resolve_show_root(body.path)
     try:
         config_path = save_config(show_root, body.config)
-    except (ConfigInvalidError, ConfigNotFoundError) as exc:
+    except ConfigError as exc:
         raise _config_http_error(exc) from exc
 
     config = load_config(show_root)
@@ -293,4 +303,5 @@ def create_show(body: CreateShowBody) -> ShowSummaryOut:
         show_name=config.show_name,
         preset=config.preset,
         schema_version=config.schema_version,
+        config_notes=list(config.load_notes),
     )

@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 from modules.config import (
     ConfigError,
     ConfigInvalidError,
+    load_config,
     migrate_v1_config,
     save_config,
 )
@@ -240,6 +241,255 @@ def test_interrupted_save_process() -> None:
     print("PASS  a killed save leaves the original intact and the next save cleans up")
 
 
+def _write_show(folder: Path, data: object) -> Path:
+    path = folder / "show_config.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_missing_required_strictness_keys_default() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["validation_strictness"] = {}
+        _write_show(show, data)
+        config = load_config(show)
+        assert config.validation_strictness["resolution"] == "strict"
+        assert config.validation_strictness["framerate"] == "strict"
+        assert config.validation_strictness["codec"] == "strict"
+        assert config.validation_strictness["codec_flavor"] == "warn"
+        assert config.validation_strictness["color_space"] == "warn"
+        assert config.validation_strictness["color_range"] == "warn"
+        assert config.validation_strictness["audio_sample_rate"] == "info"
+        assert config.validation_strictness["audio_channels"] == "info"
+        missing = [note for note in config.load_notes if "was missing" in note]
+        assert len(missing) == 8
+        assert any("codec_flavor" in note and "warn" in note for note in missing)
+    print("PASS  missing strictness keys use starter-template defaults and are noted")
+
+
+def test_scan_does_not_keyerror() -> None:
+    from modules.ffprobe_wrapper import MediaSpecs
+    from modules.intake import plan_file
+
+    specs = MediaSpecs(
+        width=1920,
+        height=1080,
+        framerate=30.0,
+        codec_name="prores",
+        codec_tag="apch",
+        color_space="bt709",
+        color_range="tv",
+        audio_sample_rate=48000,
+        audio_channels=2,
+        duration_seconds=1.0,
+        probe_succeeded=True,
+        probe_error=None,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["validation_strictness"] = {}
+        _write_show(show, data)
+        (show / "Media").mkdir()
+        config = load_config(show)
+        source = show / "Clip.mov"
+        source.write_bytes(b"clip")
+        with patch("modules.intake.probe_file", return_value=specs):
+            plan = plan_file(source, config, show)
+        assert plan.failures is not None
+    print("PASS  a scan with empty validation_strictness does not raise KeyError")
+
+
+def test_invalid_strictness_value_is_clear_error() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["validation_strictness"]["codec"] = "sometimes"
+        _write_show(show, data)
+        try:
+            load_config(show)
+        except ConfigInvalidError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("an unknown strictness value should be rejected")
+        assert "validation_strictness.codec" in message
+        assert "sometimes" in message
+        assert "strict" in message
+    print("PASS  an invalid strictness value is a clear error, not a guess")
+
+
+def test_resolution_variants_normalised() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["screens"] = [
+            {"id": "SCR01", "name": "Main", "resolution": "1920×1080"},
+            {"id": "SCR02", "name": "Side", "resolution": "1920X1080"},
+            {"id": "SCR03", "name": "Wide", "resolution": " 3840 x 2160 "},
+        ]
+        _write_show(show, data)
+        config = load_config(show)
+        assert config.screens[0].size == (1920, 1080)
+        assert config.screens[0].resolution == "1920x1080"
+        assert config.screens[1].resolution == "1920x1080"
+        assert config.screens[2].size == (3840, 2160)
+        assert any("1920×1080" in note and "1920x1080" in note for note in config.load_notes)
+    print("PASS  resolution text with ×, X, and spaces is read as width x height")
+
+
+def test_bad_resolution_blocks_scan_not_load() -> None:
+    from modules.intake import build_intake_plan
+
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["screens"] = [
+            {"id": "SCR01", "name": "Main", "resolution": "1920x1080"},
+            {"id": "SCR02", "name": "Side", "resolution": "19x"},
+        ]
+        _write_show(show, data)
+        config = load_config(show)
+        assert config.show_name == "TestShow"
+        source = show / "delivery"
+        source.mkdir()
+        try:
+            build_intake_plan(source, config, show)
+        except ValueError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("an unusable resolution should refuse the scan")
+        assert "Can't scan" in message
+        assert "SCR02" in message
+        assert "19x" in message
+        assert "1920x1080" in message
+    print("PASS  a bad resolution still loads, and the scan explains how to fix it")
+
+
+def test_non_object_json_clear_error() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        for payload, kind in (("[]", "a list"), ('"hello"', "a string"), ("12", "a number")):
+            (show / "show_config.json").write_text(payload, encoding="utf-8")
+            try:
+                load_config(show)
+            except ConfigInvalidError as exc:
+                message = str(exc)
+            else:
+                raise AssertionError(f"{payload} should not load")
+            assert "JSON object" in message
+            assert kind in message
+    print("PASS  a JSON list, string, or number is explained instead of crashing")
+
+
+def test_non_numeric_schema_version() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["schema_version"] = "two"
+        _write_show(show, data)
+        try:
+            load_config(show)
+        except ConfigInvalidError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("a non-numeric schema_version should be rejected")
+        assert "different version" in message
+        assert "two" in message
+    print("PASS  a non-numeric schema_version is a clear version error")
+
+
+def test_schema_version_3_rejected() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        data = _valid_config()
+        data["schema_version"] = 3
+        _write_show(show, data)
+        try:
+            load_config(show)
+        except ConfigInvalidError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("schema_version 3 should be rejected")
+        assert "different version" in message
+    print("PASS  schema_version other than 2 is rejected")
+
+
+def test_bom_file_loads() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        raw = json.dumps(_valid_config()).encode("utf-8")
+        (show / "show_config.json").write_bytes(b"\xef\xbb\xbf" + raw)
+        config = load_config(show)
+        assert config.show_name == "TestShow"
+    print("PASS  a UTF-8 BOM from PowerShell Set-Content still loads")
+
+
+def test_truncated_json_message_has_line_and_column() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        (show / "show_config.json").write_text('{\n  "show_name": ', encoding="utf-8")
+        (show / "show_config.json.bak").write_text("{}\n", encoding="utf-8")
+        try:
+            load_config(show)
+        except ConfigInvalidError as exc:
+            message = str(exc)
+        else:
+            raise AssertionError("truncated JSON should not load")
+        assert "line" in message
+        assert "column" in message
+        assert "show_config.json.bak" in message
+    print("PASS  truncated JSON names the line and column and mentions the backup")
+
+
+def test_unreadable_file_message() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        _write_show(show, _valid_config())
+        with patch.object(Path, "read_text", side_effect=PermissionError("busy")):
+            try:
+                load_config(show)
+            except ConfigInvalidError as exc:
+                message = str(exc)
+            else:
+                raise AssertionError("an unreadable config should be a ConfigInvalidError")
+        assert "Can't read show_config.json" in message
+        assert "another program" in message
+    print("PASS  a config that can't be read explains that another program may be using it")
+
+
+def test_json_array_is_not_offered_migration() -> None:
+    from fastapi import HTTPException
+
+    from backend.routes.shows import load_show
+
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        (show / "show_config.json").write_text("[]", encoding="utf-8")
+        try:
+            load_show(str(show))
+        except HTTPException as exc:
+            assert exc.status_code == 400
+            detail = str(exc.detail)
+        else:
+            raise AssertionError("a JSON array should not load")
+        assert "list" in detail
+        assert "migration" not in detail.lower()
+    print("PASS  a JSON array is an error, not a v1 migration prompt")
+
+
+def test_ws_catch_all_does_not_leak_raw_exception_text() -> None:
+    from modules.logsetup import user_message_for_unexpected
+
+    message = user_message_for_unexpected(KeyError("resolution"), "scanning")
+    assert "resolution" not in message
+    assert "Traceback" not in message
+    assert "KeyError" not in message
+    assert "scanning" in message
+    assert "log" in message
+    print("PASS  unexpected scan errors do not show the raw exception text")
+
+
 def main() -> int:
     tests = [
         test_save_failure_before_replace_keeps_original,
@@ -249,6 +499,19 @@ def main() -> int:
         test_migrate_is_atomic,
         test_recent_shows_corrupt_file_is_quarantined,
         test_interrupted_save_process,
+        test_missing_required_strictness_keys_default,
+        test_scan_does_not_keyerror,
+        test_invalid_strictness_value_is_clear_error,
+        test_resolution_variants_normalised,
+        test_bad_resolution_blocks_scan_not_load,
+        test_non_object_json_clear_error,
+        test_non_numeric_schema_version,
+        test_schema_version_3_rejected,
+        test_bom_file_loads,
+        test_truncated_json_message_has_line_and_column,
+        test_unreadable_file_message,
+        test_json_array_is_not_offered_migration,
+        test_ws_catch_all_does_not_leak_raw_exception_text,
     ]
     failures = 0
     for test in tests:

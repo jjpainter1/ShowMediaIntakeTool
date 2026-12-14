@@ -15,11 +15,24 @@ FILENAME_SAFE = re.compile(r"^[A-Za-z0-9_-]+$")
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _RESOLUTION_RE = re.compile(r"^\d+x\d+$")
+_RESOLUTION_PARSE_RE = re.compile(r"^\s*(\d+)\s*[xX×]\s*(\d+)\s*$")
 _STRICTNESS_VALUES = {"strict", "warn", "info", "ignore"}
 _STRICTNESS_FIELDS = (
     "resolution", "framerate", "codec", "codec_flavor",
     "color_space", "color_range", "audio_sample_rate", "audio_channels",
 )
+# Starter-template values for the required keys. A hand-edited file that omits
+# one of these loads with the template value and a note, instead of crashing.
+_STRICTNESS_DEFAULTS = {
+    "resolution": "strict",
+    "framerate": "strict",
+    "codec": "strict",
+    "codec_flavor": "warn",
+    "color_space": "warn",
+    "color_range": "warn",
+    "audio_sample_rate": "info",
+    "audio_channels": "info",
+}
 # Optional fields introduced after v1; validated if present, defaulted if absent.
 _STRICTNESS_OPTIONAL = {
     "screen_id": "strict",
@@ -72,6 +85,11 @@ class ScreenConfig:
     name: str
     resolution: str | None  # None when not specified
     expected_specs: ScreenExpectedSpecs | None = None
+
+    @property
+    def size(self) -> tuple[int, int] | None:
+        """Parsed width and height, or None when resolution is missing or unusable."""
+        return parse_resolution(self.resolution)
 
 
 @dataclass
@@ -140,11 +158,34 @@ class ShowConfig:
     delivery: DeliveryConfig
     filename_convention: FilenameConventionConfig
     expected_media: ExpectedMediaConfig = field(default_factory=ExpectedMediaConfig)
+    load_notes: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
+
+def parse_resolution(text: str | None) -> tuple[int, int] | None:
+    """Parse ``1920x1080``, ``1920X1080``, or ``1920×1080`` (spaces allowed)."""
+    if text is None:
+        return None
+    match = _RESOLUTION_PARSE_RE.match(str(text))
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2))
+
+
+def resolution_scan_error(config: ShowConfig) -> str | None:
+    """Return a plain sentence when a screen resolution would break a scan."""
+    for screen in config.screens:
+        text = (screen.resolution or "").strip()
+        if text and screen.size is None:
+            return (
+                f'Can\'t scan: screen {screen.id} has resolution "{screen.resolution}", '
+                "which isn't valid. Fix it in Config > Screens (it should look like 1920x1080)."
+            )
+    return None
+
 
 def _opt_float(v: object) -> float | None:
     return float(v) if v is not None else None  # type: ignore[arg-type]
@@ -588,18 +629,62 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
+def _strictness_with_defaults(strictness: dict, notes: list[str]) -> dict[str, str]:
+    """Fill missing required strictness keys from the starter template."""
+    merged: dict[str, str] = {}
+    allowed = ", ".join(("strict", "warn", "info", "ignore"))
+    for field in _STRICTNESS_FIELDS:
+        default = _STRICTNESS_DEFAULTS[field]
+        if field not in strictness:
+            merged[field] = default
+            notes.append(f'validation_strictness.{field} was missing — using "{default}".')
+            continue
+        value = strictness[field]
+        if value not in _STRICTNESS_VALUES:
+            raise ConfigInvalidError(
+                f"'validation_strictness.{field}' must be one of: {allowed}; got: '{value}'"
+            )
+        merged[field] = value
+    for field, default in _STRICTNESS_OPTIONAL.items():
+        if field not in strictness:
+            merged[field] = default
+            continue
+        value = strictness[field]
+        if value not in _STRICTNESS_VALUES:
+            raise ConfigInvalidError(
+                f"'validation_strictness.{field}' must be one of: {allowed}; got: '{value}'"
+            )
+        merged[field] = value
+    return merged
+
+
+def _json_kind(value: object) -> str:
+    if isinstance(value, list):
+        return "a list"
+    if isinstance(value, str):
+        return "a string"
+    if isinstance(value, bool):
+        return "a boolean"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if value is None:
+        return "null"
+    return f"a {type(value).__name__}"
+
+
+def _backup_hint(config_path: Path) -> str:
+    backup = config_path.with_name(config_path.name + ".bak")
+    if backup.is_file():
+        return " A previous copy is in show_config.json.bak."
+    return ""
+
+
 def load_config(show_root: Path) -> ShowConfig:
     """Load show_config.json from show_root without save-time validation."""
     config_path = show_root / "show_config.json"
     if not config_path.exists():
         raise ConfigNotFoundError(f"No show_config.json found at: {show_root}")
-
-    try:
-        data = json.loads(config_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ConfigInvalidError(f"show_config.json is not valid JSON: {exc}") from exc
-
-    return _build_show_config(data)
+    return _build_show_config(read_config_dict(show_root))
 
 
 def _build_show_config(data: dict) -> ShowConfig:
@@ -637,15 +722,41 @@ def _build_show_config(data: dict) -> ShowConfig:
     if output_mode not in _OUTPUT_SPEC_MODES:
         output_mode = "uniform"
 
-    strictness = data.get("validation_strictness")
-    if not isinstance(strictness, dict):
-        strictness = {}
+    notes: list[str] = []
+    if "schema_version" not in data:
+        schema_version = 1
+    else:
+        schema_version_raw = data["schema_version"]
+        if schema_version_raw != 2:
+            raise ConfigInvalidError(
+                "This show_config.json was saved by a different version of this tool "
+                f"(schema_version {schema_version_raw!r})."
+            )
+        schema_version = 2
+
+    raw_strictness = data.get("validation_strictness", {})
+    if raw_strictness is None:
+        raw_strictness = {}
+    if not isinstance(raw_strictness, dict):
+        raise ConfigInvalidError("Field 'validation_strictness' must be an object")
+    strictness = _strictness_with_defaults(raw_strictness, notes)
+
+    for index, screen in enumerate(screens):
+        raw = screen.resolution
+        parsed = screen.size
+        if raw and parsed is not None:
+            canonical = f"{parsed[0]}x{parsed[1]}"
+            if raw != canonical:
+                notes.append(
+                    f'screens[{index}].resolution "{raw}" was read as {canonical}.'
+                )
+                screen.resolution = canonical
 
     expected_codecs = data.get("expected_codecs")
     preferred_codecs = data.get("preferred_codecs")
 
     return ShowConfig(
-        schema_version=int(data.get("schema_version", 1) or 1),
+        schema_version=schema_version,
         preset=str(data.get("preset", "pixera") or "pixera"),
         show_name=str(data.get("show_name", "") or ""),
         show_date=str(data.get("show_date", "") or ""),
@@ -664,12 +775,13 @@ def _build_show_config(data: dict) -> ShowConfig:
         expected_codecs=list(expected_codecs) if isinstance(expected_codecs, list) else [],
         preferred_codecs=list(preferred_codecs) if isinstance(preferred_codecs, list) else [],
         screens=screens,
-        validation_strictness={**_STRICTNESS_OPTIONAL, **strictness},
+        validation_strictness=strictness,
         intake=IntakeConfig(mode=intake_mode),
         output_specs=OutputSpecsConfig(mode=output_mode),
         delivery=_parse_delivery(data.get("delivery")),
         filename_convention=_parse_filename_convention(data.get("filename_convention")),
         expected_media=parse_expected_media(data.get("expected_media")),
+        load_notes=notes,
     )
 
 
@@ -702,14 +814,29 @@ def save_config(show_root: Path, data: dict) -> Path:
 
 
 def read_config_dict(show_root: Path) -> dict:
-    """Load show_config.json as a parsed dict without building ShowConfig."""
+    """Load show_config.json as a JSON object, with plain-language errors."""
     config_path = show_root / "show_config.json"
     if not config_path.exists():
         raise ConfigNotFoundError(f"No show_config.json found at: {show_root}")
+    hint = _backup_hint(config_path)
     try:
-        return json.loads(config_path.read_text(encoding="utf-8"))
+        text = config_path.read_text(encoding="utf-8-sig")
+    except OSError as exc:
+        raise ConfigInvalidError(
+            f"Can't read show_config.json (is another program using it?).{hint}"
+        ) from exc
+    try:
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ConfigInvalidError(f"show_config.json is not valid JSON: {exc}") from exc
+        raise ConfigInvalidError(
+            f"show_config.json isn't valid JSON (line {exc.lineno}, column {exc.colno}).{hint}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ConfigInvalidError(
+            "show_config.json must contain a JSON object, "
+            f"but this file contains {_json_kind(data)}.{hint}"
+        )
+    return data
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ from modules.config import (
     effective_specs_for_screen,
     find_screen,
     is_flat_intake,
+    resolution_scan_error,
     strictness_level,
 )
 from modules.console_ui import (
@@ -195,8 +196,8 @@ def _validate_still_image_specs(
         screen_cfg = find_screen(config, target_screen_id)
         if screen_cfg is None:
             _apply(strictness["screen_id"], f"Screen '{target_screen_id}' is not in config")
-        elif screen_cfg.resolution and specs.width and specs.height:
-            expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+        elif screen_cfg.size and specs.width and specs.height:
+            expected_w, expected_h = screen_cfg.size
             if specs.width != expected_w or specs.height != expected_h:
                 _apply(
                     strictness["resolution"],
@@ -209,8 +210,8 @@ def _validate_still_image_specs(
             screen_cfg = find_screen(config, prefix)
             if screen_cfg is None:
                 _apply(strictness["screen_id"], f"Screen '{prefix}' is not in config")
-            elif screen_cfg.resolution and specs.width and specs.height:
-                expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+            elif screen_cfg.size and specs.width and specs.height:
+                expected_w, expected_h = screen_cfg.size
                 if specs.width != expected_w or specs.height != expected_h:
                     _apply(
                         strictness["resolution"],
@@ -218,11 +219,9 @@ def _validate_still_image_specs(
                     )
         elif prefix == "SCRall" and specs.width and specs.height:
             match = any(
-                s.resolution
-                and int(s.resolution.split("x")[0]) == specs.width
-                and int(s.resolution.split("x")[1]) == specs.height
+                s.size == (specs.width, specs.height)
                 for s in config.screens
-                if s.resolution
+                if s.size
             )
             if not match:
                 _apply(
@@ -486,6 +485,9 @@ def build_intake_plan(
     """
     if is_flat_intake(config) and not config.screens:
         raise ValueError("Flat intake requires at least one screen in config")
+    scan_error = resolution_scan_error(config)
+    if scan_error:
+        raise ValueError(scan_error)
 
     ensure_media_structure(show_root, config)
     files = walk_source(source)
@@ -1212,12 +1214,9 @@ def _screens_matching_resolution(
         return []
     matches: list[str] = []
     for screen in config.screens:
-        if not screen.resolution:
+        if screen.size is None:
             continue
-        try:
-            expected_w, expected_h = (int(x) for x in screen.resolution.split("x"))
-        except ValueError:
-            continue
+        expected_w, expected_h = screen.size
         if specs.width == expected_w and specs.height == expected_h:
             matches.append(screen.id)
     return matches
@@ -1387,8 +1386,8 @@ def validate_file_specs(
             expected = config.expected_specs
         else:
             expected = effective_specs_for_screen(screen_cfg, config)
-            if screen_cfg.resolution and specs.width and specs.height:
-                expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+            if screen_cfg.size and specs.width and specs.height:
+                expected_w, expected_h = screen_cfg.size
                 if specs.width != expected_w or specs.height != expected_h:
                     _apply(
                         strictness["resolution"],
@@ -1403,8 +1402,8 @@ def validate_file_specs(
                 expected = config.expected_specs
             else:
                 expected = effective_specs_for_screen(screen_cfg, config)
-                if screen_cfg.resolution and specs.width and specs.height:
-                    expected_w, expected_h = (int(x) for x in screen_cfg.resolution.split("x"))
+                if screen_cfg.size and specs.width and specs.height:
+                    expected_w, expected_h = screen_cfg.size
                     if specs.width != expected_w or specs.height != expected_h:
                         _apply(
                             strictness["resolution"],
@@ -1414,10 +1413,9 @@ def validate_file_specs(
             expected = config.expected_specs
             if specs.width and specs.height:
                 match = any(
-                    s.resolution and int(s.resolution.split("x")[0]) == specs.width
-                    and int(s.resolution.split("x")[1]) == specs.height
+                    s.size == (specs.width, specs.height)
                     for s in config.screens
-                    if s.resolution
+                    if s.size
                 )
                 if not match:
                     _apply(

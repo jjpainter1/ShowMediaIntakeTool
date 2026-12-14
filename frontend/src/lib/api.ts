@@ -30,6 +30,7 @@ export type ShowSummary = {
   show_name: string
   preset: string | null
   schema_version: number | null
+  config_notes?: string[]
 }
 
 export type DashboardViewMode = 'cards' | 'compact'
@@ -97,6 +98,7 @@ export type DashboardSnapshot = {
   multi_version_slugs: { label: string; versions: ParsedFile[] }[]
   last_delivery: string | null
   days_until_show: number | null
+  config_notes?: string[]
 }
 
 export class ApiError extends Error {

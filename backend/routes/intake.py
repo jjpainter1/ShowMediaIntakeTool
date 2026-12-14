@@ -257,8 +257,12 @@ async def scan_progress_ws(websocket: WebSocket) -> None:
         return
     except json.JSONDecodeError:
         await websocket.send_json({"type": "error", "message": "Invalid JSON payload"})
-    except Exception as exc:  # noqa: BLE001 — surface unexpected errors to the client
-        await websocket.send_json({"type": "error", "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001 — log the traceback; the client gets one sentence
+        from modules.logsetup import user_message_for_unexpected
+
+        await websocket.send_json(
+            {"type": "error", "message": user_message_for_unexpected(exc, "scanning")}
+        )
     finally:
         await websocket.close()
 
@@ -326,7 +330,11 @@ async def execute_progress_ws(websocket: WebSocket) -> None:
         return
     except json.JSONDecodeError:
         await websocket.send_json({"type": "error", "message": "Invalid JSON payload"})
-    except Exception as exc:  # noqa: BLE001
-        await websocket.send_json({"type": "error", "message": str(exc)})
+    except Exception as exc:  # noqa: BLE001 — log the traceback; the client gets one sentence
+        from modules.logsetup import user_message_for_unexpected
+
+        await websocket.send_json(
+            {"type": "error", "message": user_message_for_unexpected(exc, "copying")}
+        )
     finally:
         await websocket.close()

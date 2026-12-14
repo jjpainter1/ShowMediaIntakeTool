@@ -517,6 +517,40 @@ def test_duplicate_names_in_subfolders_all_route_to_review() -> None:
     print("PASS  duplicate names in subfolders all go to _REVIEW")
 
 
+def test_two_duplicate_groups_name_only_their_own_folders() -> None:
+    """LowerThird in a\\ and b\\ must not mention OpeningVideo's v1\\ and v2\\."""
+    lower = "SCR01_LowerThird_v01_20260618.mov"
+    opening = "SCR01_OpeningVideo_v01_20260618.mov"
+    with tempfile.TemporaryDirectory() as tmp:
+        show, config = _write_show(Path(tmp))
+        source_root = show / "delivery"
+        _plant(source_root / "a" / lower, b"lower-a")
+        _plant(source_root / "b" / lower, b"lower-b")
+        _plant(source_root / "v1" / opening, b"open-1")
+        _plant(source_root / "v2" / opening, b"open-2")
+        probe, parser = _patch_good()
+        with probe, parser:
+            plans, _stale = build_intake_plan(source_root, config, show)
+        assert len(plans) == 4
+        assert all(plan.action is Action.ROUTE_TO_REVIEW for plan in plans)
+        for plan in plans:
+            text = " ".join(plan.failures)
+            parent = plan.source_path.parent.name
+            if plan.source_path.name == lower:
+                other = "b\\" if parent == "a" else "a\\"
+                assert other in text
+                assert f"{parent}\\" not in text
+                assert "v1\\" not in text and "v2\\" not in text
+            elif plan.source_path.name == opening:
+                other = "v2\\" if parent == "v1" else "v1\\"
+                assert other in text
+                assert f"{parent}\\" not in text
+                assert "a\\" not in text and "b\\" not in text
+            else:
+                raise AssertionError(plan.source_path.name)
+    print("PASS  each duplicate filename names only its own folders")
+
+
 def test_sequences_in_different_folders_do_not_merge() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -968,6 +1002,7 @@ def main() -> int:
         test_sequence_every_frame_compared,
         test_sequence_partial_presence_copies_only_missing,
         test_duplicate_names_in_subfolders_all_route_to_review,
+        test_two_duplicate_groups_name_only_their_own_folders,
         test_sequences_in_different_folders_do_not_merge,
         test_preflight_rejects_destination_outside_media,
         test_source_changed_after_scan_is_not_copied,

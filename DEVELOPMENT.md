@@ -219,6 +219,22 @@ Exit codes:
 
 If a copy failed and a file also went to `_REVIEW`, the exit code is 4.
 
+A file that is still being written is not copied and is not a failure. The plan table labels it `Still writing` and the destination `(left in drop)`. `--json` sets that item's `destination` to `null`. `--json` adds `results.waiting` and may set an item's `outcome` to `waiting` and its `action` to `HOLD`. With `--json`, that count stays on the one summary line; the extra "left in place" sentence is only in the JSON `message`. Partial download names are left out of the plan entirely. Neither case changes the exit codes above, and `--dry-run` still exits 0.
+
+Each plan item's reasons may now include the pixel format, bit depth, alpha, and a variable-frame-rate warning. `specs` on the scan API adds `codec_label`, `profile`, `pix_fmt`, `bit_depth`, `has_alpha`, `variable_frame_rate`, and `avg_framerate`. The existing `codec` field is still the config id.
+
+The growing-file check waits `STABILITY_WINDOW_SEC` (2 seconds) once per scan and once per copy. Tests pass `stability_window=0` or set that constant to `0` so they do not wait.
+
+## Media validation
+
+Codec identity, alpha, bit depth, and variable frame rate are decided in `modules/media_validation.py`. Growing files and partial download names are decided in `modules/file_stability.py`. The intake table only displays those results. The behavior and the edge cases are in [docs/specs/media-validation.md](docs/specs/media-validation.md).
+
+```powershell
+python scripts/test_media_validation.py
+```
+
+`scripts\run-tests.ps1` runs that file with the rest of the suite.
+
 ---
 
 ## Troubleshooting

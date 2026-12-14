@@ -1,7 +1,30 @@
+:root {
+  --app-bg: #1a1a1a;
+  --app-fg: #dce4ee;
+  --badge-codec-bg: #1a3048;
+  --badge-codec-fg: #9fd0ee;
+  --badge-depth-bg: #1e3328;
+  --badge-depth-fg: #9dccb0;
+  --badge-alpha-bg: #2c2442;
+  --badge-alpha-fg: #d4c4f5;
+  --badge-res-bg: #2c2c2c;
+  --badge-res-fg: #d5dde6;
+  --badge-fps-bg: #1c2e36;
+  --badge-fps-fg: #b7d4e4;
+  --badge-vfr-bg: #3a2a14;
+  --badge-vfr-fg: #f0c27a;
+  --badge-wait-bg: #2a2818;
+  --badge-wait-fg: #e8d9a0;
+  --badge-warn-bg: #2a2818;
+  --badge-warn-fg: #e8d060;
+  --badge-fail-bg: #3a2222;
+  --badge-fail-fg: #f0a0a0;
+}
+
 .app-root {
   min-height: 100vh;
-  background: #1a1a1a;
-  color: #dce4ee;
+  background: var(--app-bg);
+  color: var(--app-fg);
   font-family: 'Segoe UI', system-ui, sans-serif;
 }
 
@@ -1380,6 +1403,73 @@ code {
 .intake-badge-skip {
   background: #2b2b2b;
   color: #7a7d80;
+}
+
+.intake-badge-wait {
+  background: var(--badge-wait-bg);
+  color: var(--badge-wait-fg);
+}
+
+.media-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  align-items: center;
+}
+
+.media-badge {
+  display: inline-block;
+  border-radius: 4px;
+  padding: 0.12rem 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.media-badge-codec {
+  background: var(--badge-codec-bg);
+  color: var(--badge-codec-fg);
+}
+
+.media-badge-codec-warn {
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+}
+
+.media-badge-codec-fail {
+  background: var(--badge-fail-bg);
+  color: var(--badge-fail-fg);
+}
+
+.media-badge-depth {
+  background: var(--badge-depth-bg);
+  color: var(--badge-depth-fg);
+}
+
+.media-badge-alpha {
+  background: var(--badge-alpha-bg);
+  color: var(--badge-alpha-fg);
+}
+
+.media-badge-resolution {
+  background: var(--badge-res-bg);
+  color: var(--badge-res-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-badge-fps {
+  background: var(--badge-fps-bg);
+  color: var(--badge-fps-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-badge-vfr {
+  background: var(--badge-vfr-bg);
+  color: var(--badge-vfr-fg);
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .intake-row-sub td {

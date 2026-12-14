@@ -1,0 +1,21 @@
+{
+  "streams": [
+    {
+      "codec_type": "video",
+      "width": 1920,
+      "height": 1080,
+      "r_frame_rate": "30/1",
+      "avg_frame_rate": "30/1",
+      "nb_frames": "300",
+      "duration": "10.0",
+      "pix_fmt": "yuv444p10le",
+      "bits_per_raw_sample": "10",
+      "codec_name": "prores",
+      "profile": "4444",
+      "codec_tag_string": "ap4h"
+    }
+  ],
+  "format": {
+    "duration": "10.0"
+  }
+}

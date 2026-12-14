@@ -13,6 +13,7 @@ import json
 import logging
 import shutil
 import sys
+import textwrap
 from pathlib import Path
 
 from modules.config import (
@@ -23,6 +24,7 @@ from modules.config import (
 )
 from modules.console_ui import print_blank, print_error, print_info, print_success, print_warning
 from modules.ffprobe_wrapper import check_ffprobe_available
+from modules.file_stability import LEFT_IN_DROP, STILL_BEING_WRITTEN
 from modules.intake import (
     Action,
     ExecutionResult,
@@ -62,6 +64,7 @@ _ACTION_WORDS = {
     Action.COPY_WITH_WARNING: "Copy, with a warning",
     Action.ROUTE_TO_REVIEW: "Send to _REVIEW",
     Action.SKIP_IDENTICAL: "Already delivered, skip",
+    Action.HOLD: "Still writing",
 }
 
 
@@ -184,7 +187,14 @@ def _error_payload(command: str, show: Path, message: str, code: int) -> dict:
 
 
 def _empty_results() -> dict:
-    return {"copied": 0, "skipped": 0, "routed_to_review": 0, "failed": 0, "failures": []}
+    return {
+        "copied": 0,
+        "skipped": 0,
+        "routed_to_review": 0,
+        "failed": 0,
+        "waiting": 0,
+        "failures": [],
+    }
 
 
 def _show_root_error(show: Path) -> str | None:
@@ -249,7 +259,13 @@ def _print_load_notes(config) -> None:
 
 
 def _reasons(plan: FilePlan) -> list[str]:
-    return [text for text in (*plan.infos, *plan.warnings, *plan.failures) if text]
+    """Same reading order as the note column, plus the image-sequence line."""
+    sequence = [
+        text.strip()
+        for text in plan.infos
+        if text and text.strip().startswith("Image sequence:")
+    ]
+    return _counted_reasons(plan) + sequence
 
 
 _TABLE_INDENT = "  "
@@ -344,19 +360,35 @@ def _file_label(plan: FilePlan) -> str:
 
 
 def _counted_reasons(plan: FilePlan) -> list[str]:
-    """Reasons that can appear in the note. The frame count already has its own place."""
-    ordered = (*plan.failures, *plan.warnings, *plan.infos)
-    reasons: list[str] = []
-    for text in ordered:
+    """Notes in the order an operator should read them.
+
+    A hold or a rejection comes first, then warnings, then picture info.
+    The frame-count line already has its own place in the file name.
+    """
+    hold: list[str] = []
+    infos: list[str] = []
+    for text in plan.infos:
         cleaned = text.strip()
         if not cleaned or cleaned.startswith("Image sequence:"):
             continue
-        reasons.append(cleaned)
-    return reasons
+        if cleaned == STILL_BEING_WRITTEN:
+            hold.append(cleaned)
+        else:
+            infos.append(cleaned)
+    failures = [text.strip() for text in plan.failures if text and text.strip()]
+    warnings = [text.strip() for text in plan.warnings if text and text.strip()]
+    return hold + failures + warnings + infos
 
 
 def _destination_folder(plan: FilePlan, show: Path) -> str:
-    """Folder under Media, with a trailing backslash. Example: ``SCR01\\``."""
+    """Folder under Media, with a trailing backslash. Example: ``SCR01\\``.
+
+    A held file stays in the drop. The planned path is often ``_REVIEW`` because
+    a half-written file fails other checks, and showing that folder would say
+    the file was copied there.
+    """
+    if plan.action is Action.HOLD:
+        return LEFT_IN_DROP
     media = show / "Media"
     parent = plan.destination_path.parent
     relative: Path | None = None
@@ -385,29 +417,16 @@ def _more_hint(extra: int) -> str:
     return f" (+{extra} more)"
 
 
-def _wrap_detail(text: str, table_width: int) -> list[str]:
-    """Indent a full reason, breaking it so the line stays inside the terminal."""
-    indent = "    "
-    room = table_width - len(indent)
-    if room < 8:
-        indent = "  "
-        room = max(1, table_width - len(indent))
-    if len(text) <= room:
-        return [indent + text]
-    lines: list[str] = []
-    rest = text
-    while rest:
-        lines.append(indent + rest[:room])
-        rest = rest[room:]
-    return lines
-
-
-def _verbose_details(plan: FilePlan, note: str, shown_note: str) -> list[str]:
-    """Every reason --verbose should print. Skip one that is already fully visible."""
-    reasons = [text.strip() for text in _reasons(plan) if text and text.strip()]
-    if shown_note == note and note:
-        return [text for text in reasons if text != note]
-    return reasons
+def _wrap_note(text: str, note_width: int) -> list[str]:
+    """Split one reason on word boundaries so each piece fits the note column."""
+    width = max(note_width, 1)
+    parts = textwrap.wrap(
+        text,
+        width=width,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    return parts or [text]
 
 
 def format_plan_table(
@@ -451,8 +470,26 @@ def format_plan_table(
         ).rstrip(),
         _TABLE_INDENT + _TABLE_GAP.join("-" * column for column in widths),
     ]
+    note_at = (
+        len(_TABLE_INDENT)
+        + widths[0]
+        + len(_TABLE_GAP)
+        + widths[1]
+        + len(_TABLE_GAP)
+        + widths[2]
+        + len(_TABLE_GAP)
+    )
     for label, action, dest, note, hint, plan in prepared:
-        shown_note = _fit_note(note, hint, widths[3])
+        reasons = [text.strip() for text in _reasons(plan) if text and text.strip()]
+        if verbose and reasons:
+            wrapped = _wrap_note(reasons[0], widths[3])
+            shown_note = wrapped[0]
+            pending = wrapped[1:]
+            for reason in reasons[1:]:
+                pending.extend(_wrap_note(reason, widths[3]))
+        else:
+            shown_note = _fit_note(note, hint, widths[3])
+            pending = []
         cells = [
             _fit_file_label(label, widths[0]),
             _ellipsis_end(action, widths[1]),
@@ -463,9 +500,9 @@ def format_plan_table(
             cell.ljust(widths[index]) for index, cell in enumerate(cells)
         )
         lines.append(row.rstrip())
-        if verbose:
-            for reason in _verbose_details(plan, note, shown_note):
-                lines.extend(_wrap_detail(reason, table_width))
+        indent = " " * note_at
+        for part in pending:
+            lines.append(indent + part)
     if hidden and not verbose:
         lines.append(f"{_TABLE_INDENT}{_VERBOSE_FOOTER}")
     return "\n".join(lines)
@@ -499,7 +536,7 @@ def _item_payload(plan: FilePlan, outcome: str | None, outcome_reason: str | Non
         "source": str(plan.source_path),
         "name": plan.source_path.name,
         "action": plan.action.name,
-        "destination": str(plan.destination_path),
+        "destination": None if plan.action is Action.HOLD else str(plan.destination_path),
         "reasons": _reasons(plan),
         "outcome": outcome,
         "outcome_reason": outcome_reason,
@@ -543,6 +580,7 @@ def _summary_payload(
             "skipped": len(result.skipped),
             "routed_to_review": len(result.routed_to_review),
             "failed": len(result.copy_failures),
+            "waiting": len(result.waiting),
             "failures": [
                 {"source": str(src), "reason": reason} for src, reason in result.copy_failures
             ],
@@ -745,7 +783,8 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
     failed = len(result.copy_failures)
     summary = (
         f"{len(result.copied)} copied, {len(result.skipped)} already delivered, "
-        f"{review_count} sent to _REVIEW, {failed} failed."
+        f"{review_count} sent to _REVIEW, {len(result.waiting)} still being written, "
+        f"{failed} failed."
     )
     print_blank()
     print_info(summary)
@@ -761,7 +800,15 @@ def _intake(args: argparse.Namespace) -> tuple[int, dict]:
         print_warning(message)
         code = EXIT_REVIEW
     else:
-        message = "Copy finished."
+        waiting = len(result.waiting)
+        if waiting:
+            noun = "file" if waiting == 1 else "files"
+            verb = "was" if waiting == 1 else "were"
+            message = (
+                f"Copy finished. {waiting} {noun} still being written {verb} left in place."
+            )
+        else:
+            message = "Copy finished."
         if not args.json:
             print_success(message)
         code = EXIT_OK

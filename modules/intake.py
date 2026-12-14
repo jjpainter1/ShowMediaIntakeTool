@@ -44,7 +44,20 @@ from modules.filename_parser import (
     is_valid_screen_prefix,
     parse_filename,
 )
-from modules.ffprobe_wrapper import MediaSpecs, codec_tag_to_identifier, probe_file
+from modules.ffprobe_wrapper import MediaSpecs, probe_file
+from modules.file_stability import (
+    LEFT_IN_DROP,
+    STILL_BEING_WRITTEN,
+    StabilityResult,
+    assess_stability,
+    is_partial_or_temp,
+)
+from modules.media_validation import (
+    codec_flavor_message,
+    codec_rejection_message,
+    identify_codec,
+    picture_info_line,
+)
 from modules.media_formats import (
     _SEQUENCE_FRAME_RE,
     is_recognized_still_extension,
@@ -82,6 +95,8 @@ class Action(Enum):
     COPY_WITH_WARNING = auto()
     ROUTE_TO_REVIEW   = auto()
     SKIP_IDENTICAL    = auto()
+    # File is still growing. Not copied, not a failure, not sent to _REVIEW.
+    HOLD              = auto()
 
 
 @dataclass
@@ -132,7 +147,7 @@ class ItemOutcome:
     """What happened to one source file during execute."""
     source: Path
     destination: Path
-    outcome: str  # copied | skipped | routed_to_review | failed
+    outcome: str  # copied | skipped | routed_to_review | failed | waiting
     reason: str | None = None
 
 
@@ -154,6 +169,8 @@ class ExecutionResult:
     skipped:          list[Path] = field(default_factory=list)
     routed_to_review: list[Path] = field(default_factory=list)
     copy_failures:    list[tuple[Path, str]] = field(default_factory=list)
+    # Sources left behind because they were still being written. Not a failure.
+    waiting:          list[Path] = field(default_factory=list)
     items:            list[ItemOutcome] = field(default_factory=list)
 
 
@@ -166,11 +183,22 @@ class PlanRejected(Exception):
 # ---------------------------------------------------------------------------
 
 def walk_source(source: Path) -> list[Path]:
-    """Recursively find all non-hidden files under source."""
+    """Recursively find delivery files under source.
+
+    Hidden paths stay out, as before. Partial download names (.tmp, .part,
+    .crdownload, ~$ prefixes, .dropbox.cache) are also left out. They are not
+    counted and do not change the exit code. The log names each ignored file.
+    """
     files: list[Path] = []
     for path in source.rglob("*"):
-        if path.is_file() and not any(part.startswith(".") for part in path.parts):
-            files.append(path)
+        if not path.is_file():
+            continue
+        if is_partial_or_temp(path):
+            logger.info("Ignored incomplete download name=%s path=%s", path.name, path)
+            continue
+        if any(part.startswith(".") for part in path.parts):
+            continue
+        files.append(path)
     return sorted(files)
 
 
@@ -323,6 +351,7 @@ def plan_file(
     review_path = show_root / "Media" / "_REVIEW" / filename
     warnings: list[str] = []
     failures: list[str] = []
+    infos: list[str] = []
 
     _validate_delivery_extension(source_path, config, warnings, failures)
     validate_filename(parsed, config, warnings, failures)
@@ -330,7 +359,7 @@ def plan_file(
     if isinstance(parsed, NoMatch):
         specs = probe_file(source_path, config)
         if specs.probe_succeeded:
-            validate_file_specs(specs, config, warnings, failures)
+            validate_file_specs(specs, config, warnings, failures, infos=infos)
         else:
             failures.append(f"Could not read file metadata: {specs.probe_error}")
         plan = FilePlan(
@@ -342,6 +371,7 @@ def plan_file(
             action=Action.ROUTE_TO_REVIEW,
             failures=failures,
             warnings=warnings,
+            infos=infos,
         )
         return finish(plan)
 
@@ -372,6 +402,7 @@ def plan_file(
                 action=Action.ROUTE_TO_REVIEW,
                 failures=failures,
                 warnings=warnings,
+                infos=infos,
             ))
         validate_file_specs(
             specs,
@@ -379,6 +410,7 @@ def plan_file(
             warnings,
             failures,
             target_screen_id=screen_prefix if screen_cfg else None,
+            infos=infos,
         )
         action = _filename_action(failures, warnings, screen_routable)
         if failures or not screen_routable:
@@ -392,6 +424,7 @@ def plan_file(
             action=action,
             warnings=warnings,
             failures=failures,
+            infos=infos,
         )
         return finish(plan)
 
@@ -406,6 +439,7 @@ def plan_file(
             action=Action.ROUTE_TO_REVIEW,
             failures=[f"Could not read file metadata: {specs.probe_error}"],
             warnings=warnings,
+            infos=infos,
         ))
 
     validate_file_specs(
@@ -414,6 +448,7 @@ def plan_file(
         warnings,
         failures,
         parsed=parsed.parsed,
+        infos=infos,
     )
 
     if failures:
@@ -433,6 +468,7 @@ def plan_file(
         action=action,
         warnings=warnings,
         failures=failures,
+        infos=infos,
     )
     return finish(plan)
 
@@ -463,6 +499,7 @@ def plan_file_flat(
     review_path = show_root / "Media" / "_REVIEW" / filename
     warnings: list[str] = []
     failures: list[str] = []
+    infos: list[str] = []
 
     if not config.screens:
         return finish(FilePlan(
@@ -491,9 +528,10 @@ def plan_file_flat(
             destination_path=review_path,
             action=Action.ROUTE_TO_REVIEW,
             failures=failures,
+            infos=infos,
         ))
 
-    validate_file_specs_flat(specs, config, warnings, failures)
+    validate_file_specs_flat(specs, config, warnings, failures, infos)
 
     if failures:
         action = Action.ROUTE_TO_REVIEW
@@ -512,6 +550,7 @@ def plan_file_flat(
         action=action,
         warnings=warnings,
         failures=failures,
+        infos=infos,
     )
     return finish(plan)
 
@@ -558,16 +597,61 @@ def plan_image_sequence(
 ProgressCallback = Callable[[int, int, str], None]
 
 
+def _apply_unstable(plan: FilePlan, stability: dict[str, StabilityResult]) -> None:
+    """Hold a file that changed size or mtime during the stability window.
+
+    The file is not copied and not sent to review. A probe error on a growing
+    file is logged and dropped; the operator sees the transfer sentence.
+    """
+    paths = _source_paths_for_plan(plan)
+    hits = [
+        stability[str(path)]
+        for path in paths
+        if str(path) in stability and not stability[str(path)].stable
+    ]
+    if not hits:
+        return
+    reason = hits[0].reason or STILL_BEING_WRITTEN
+    for hit in hits:
+        logger.info(
+            "Holding %s: %s (%s)",
+            plan.source_path.name,
+            reason,
+            hit.detail,
+        )
+    kept_failures: list[str] = []
+    for failure in plan.failures:
+        if failure.startswith("Could not read file metadata"):
+            logger.info(
+                "Probe failed because the file is still being written path=%s detail=%s",
+                plan.source_path,
+                failure,
+            )
+            continue
+        kept_failures.append(failure)
+    plan.failures = kept_failures
+    if reason not in plan.infos:
+        plan.infos.insert(0, reason)
+    plan.action = Action.HOLD
+    for item in plan.copy_items:
+        item.skip = True
+        item.note = reason
+
+
 def build_intake_plan(
     source: Path,
     config: ShowConfig,
     show_root: Path,
     *,
     progress: ProgressCallback | None = None,
+    stability_window: float | None = None,
+    stability_sleep: Callable[[float], None] | None = None,
 ) -> tuple[list[FilePlan], list[StaleFolder]]:
     """Walk source, plan each file, detect conflicts and stale folders.
 
     progress(current, total, filename) is called after each file is planned.
+    stability_window and stability_sleep override the 2 second growing-file
+    check. Production leaves them unset.
     """
     if is_flat_intake(config) and not config.screens:
         raise ValueError("Flat intake requires at least one screen in config")
@@ -577,6 +661,11 @@ def build_intake_plan(
 
     ensure_media_structure(show_root, config)
     files = walk_source(source)
+    stability = assess_stability(
+        files,
+        window_sec=stability_window,
+        sleep=stability_sleep,
+    )
     sequences, singletons = partition_image_sequences(files, config)
     flat = is_flat_intake(config)
     plans: list[FilePlan] = []
@@ -585,19 +674,21 @@ def build_intake_plan(
     index = 0
     for sequence_paths in sequences:
         index += 1
-        plans.append(
-            plan_image_sequence(
-                sequence_paths, config, show_root, flat=flat, reserved=reserved,
-            )
+        plan = plan_image_sequence(
+            sequence_paths, config, show_root, flat=flat, reserved=reserved,
         )
+        _apply_unstable(plan, stability)
+        plans.append(plan)
         if progress is not None:
             progress(index, logical_total, sequence_paths[0].name)
     for file_path in singletons:
         index += 1
         if flat:
-            plans.append(plan_file_flat(file_path, config, show_root, reserved=reserved))
+            plan = plan_file_flat(file_path, config, show_root, reserved=reserved)
         else:
-            plans.append(plan_file(file_path, config, show_root, reserved=reserved))
+            plan = plan_file(file_path, config, show_root, reserved=reserved)
+        _apply_unstable(plan, stability)
+        plans.append(plan)
         if progress is not None:
             progress(index, logical_total, file_path.name)
     _reroute_duplicate_names(plans, source, show_root, reserved)
@@ -703,13 +794,19 @@ def display_plan(
     copy_plans  = [p for p in plans if p.action in (Action.COPY, Action.COPY_WITH_WARNING)]
     review_plans = [p for p in plans if p.action == Action.ROUTE_TO_REVIEW]
     skip_plans  = [p for p in plans if p.action == Action.SKIP_IDENTICAL]
-    total_bytes = sum(p.source_path.stat().st_size for p in copy_plans)
+    hold_plans = [p for p in plans if p.action == Action.HOLD]
+    total_bytes = sum(_plan_total_bytes(p) for p in copy_plans)
 
     print_subheader("SUMMARY")
     print_blank()
     print(f"    {len(copy_plans)} file{'s' if len(copy_plans) != 1 else ''} to copy ({format_filesize(total_bytes)})")
     print(f"    {len(review_plans)} file{'s' if len(review_plans) != 1 else ''} to route to _REVIEW")
     print(f"    {len(skip_plans)} file{'s' if len(skip_plans) != 1 else ''} to skip (already present)")
+    if hold_plans:
+        print(
+            f"    {len(hold_plans)} file{'s' if len(hold_plans) != 1 else ''} "
+            "still being written (not copied)"
+        )
     if conflicts:
         print(f"    {len(conflicts)} version conflict{'s' if len(conflicts) != 1 else ''} detected")
     if stale_folders:
@@ -837,7 +934,7 @@ class CopyProgressEvent:
     files_done: int
     files_total: int
     filename: str
-    status: str  # copying | done | failed | skipped
+    status: str  # copying | done | failed | skipped | waiting
     bytes_copied: int = 0
     bytes_total: int = 0
     job_bytes_copied: int = 0
@@ -855,25 +952,76 @@ def execute_plan(
     progress: ExecuteProgressCallback | None = None,
     who: str = "GUI",
     announce: bool = True,
+    stability_window: float | None = None,
+    stability_sleep: Callable[[float], None] | None = None,
 ) -> ExecutionResult:
     """Execute the file plan: copy, skip, or route to review. Returns a summary.
 
     Copies exactly the destinations chosen at scan time. A second copy into the
     same show is rejected. A destination that appeared after the scan is left
-    untouched.
+    untouched. Files that are still growing are not copied and are not failures.
     """
     from modules.intake_lock import show_intake_lock
 
     with show_intake_lock(show_root, who):
+        waiting_ids = _growing_at_execute(
+            plans,
+            window_sec=stability_window,
+            sleep=stability_sleep,
+        )
         preflight_failures = preflight_plans(plans, show_root)
+        for plan_id in waiting_ids:
+            preflight_failures.pop(plan_id, None)
         _cleanup_own_temp_files(plans)
         return _copy_planned_items(
             plans,
             show_root,
             preflight_failures,
+            waiting_ids=waiting_ids,
             progress=progress,
             announce=announce,
         )
+
+
+def _growing_at_execute(
+    plans: list[FilePlan],
+    *,
+    window_sec: float | None,
+    sleep: Callable[[float], None] | None,
+) -> set[int]:
+    """Re-check size and mtime for files this run would copy."""
+    to_check: list[Path] = []
+    for plan in plans:
+        if plan.action is Action.HOLD:
+            continue
+        ensure_copy_items(plan)
+        for item in plan.copy_items:
+            if not item.skip:
+                to_check.append(item.source)
+    if not to_check:
+        return set()
+    stability = assess_stability(to_check, window_sec=window_sec, sleep=sleep)
+    waiting: set[int] = set()
+    for plan in plans:
+        if plan.action is Action.HOLD:
+            continue
+        for item in plan.copy_items:
+            if item.skip:
+                continue
+            result = stability.get(str(item.source))
+            if result is not None and not result.stable:
+                logger.info(
+                    "Refused copy at execute; file still changing path=%s %s",
+                    item.source,
+                    result.detail,
+                )
+                if STILL_BEING_WRITTEN not in plan.infos:
+                    plan.infos.append(STILL_BEING_WRITTEN)
+                plan.action = Action.HOLD
+                item.skip = True
+                item.note = STILL_BEING_WRITTEN
+                waiting.add(id(plan))
+    return waiting
 
 
 # ---------------------------------------------------------------------------
@@ -970,11 +1118,16 @@ def write_intake_log(
             Action.COPY_WITH_WARNING: "COPY (warnings)",
             Action.ROUTE_TO_REVIEW:   "REVIEW",
             Action.SKIP_IDENTICAL:    "SKIP",
+            Action.HOLD:              "WAIT",
         }[plan.action]
         size_str = format_filesize(_plan_total_bytes(plan))
+        if plan.action is Action.HOLD:
+            dest_shown = LEFT_IN_DROP
+        else:
+            dest_shown = _media_dest_label(plan.destination_path, show_root)
         lines.append(
             f"  [{action_label:16s}] {plan.source_path.name:50s} ({size_str:>8s})  "
-            f"->  {_media_dest_label(plan.destination_path, show_root)}"
+            f"->  {dest_shown}"
         )
         for info in plan.infos:
             lines.append(f"                       INFO: {info}")
@@ -999,6 +1152,8 @@ def write_intake_log(
             lines.append(f"  REVIEW  {p.name}")
         for p in result.skipped:
             lines.append(f"  SKIP    {p.name}")
+        for p in result.waiting:
+            lines.append(f"  WAIT    {p.name} — {STILL_BEING_WRITTEN}")
         for src, reason in result.copy_failures:
             lines.append(f"  FAILED  {src.name} — {reason}")
         if result.copy_failures:
@@ -1015,6 +1170,7 @@ def write_intake_log(
         f"  {len(result.copied)} copied",
         f"  {len(result.routed_to_review)} routed to _REVIEW",
         f"  {len(result.skipped)} skipped (identical)",
+        f"  {len(result.waiting)} still being written (not copied)",
         f"  {len(result.copy_failures)} copy failure(s)",
     ]
     if stale_folders:
@@ -1405,7 +1561,7 @@ def _reroute_duplicate_names(
     """Send every copy of a repeated destination to _REVIEW. None of them wins."""
     groups: dict[str, list[FilePlan]] = {}
     for plan in plans:
-        if plan.action == Action.SKIP_IDENTICAL:
+        if plan.action in (Action.SKIP_IDENTICAL, Action.HOLD):
             continue
         seen_in_plan: set[str] = set()
         for item in plan.copy_items:
@@ -1608,11 +1764,13 @@ def _copy_planned_items(
     show_root: Path,
     preflight_failures: dict[int, str],
     *,
+    waiting_ids: set[int] | None = None,
     progress: ExecuteProgressCallback | None,
     announce: bool = True,
 ) -> ExecutionResult:
     del show_root
     result = ExecutionResult()
+    held = waiting_ids or set()
 
     def _emit(event: CopyProgressEvent) -> None:
         if progress is not None:
@@ -1621,7 +1779,7 @@ def _copy_planned_items(
     work: list[tuple[FilePlan, CopyItem]] = []
     for plan in plans:
         ensure_copy_items(plan)
-        if id(plan) in preflight_failures:
+        if plan.action is Action.HOLD or id(plan) in held or id(plan) in preflight_failures:
             continue
         for item in plan.copy_items:
             if not item.skip:
@@ -1632,6 +1790,33 @@ def _copy_planned_items(
     job_bytes_copied = 0
 
     for plan in plans:
+        if plan.action is Action.HOLD or id(plan) in held:
+            reason = STILL_BEING_WRITTEN
+            representative = plan.source_path
+            if representative not in result.waiting:
+                result.waiting.append(representative)
+            for item in plan.copy_items:
+                result.items.append(
+                    ItemOutcome(item.source, item.destination, "waiting", reason)
+                )
+            _emit(
+                CopyProgressEvent(
+                    files_done=files_done,
+                    files_total=file_total,
+                    filename=representative.name,
+                    status="waiting",
+                    message=reason,
+                    job_bytes_copied=job_bytes_copied,
+                    job_bytes_total=job_bytes_total,
+                )
+            )
+            if announce:
+                print(
+                    f"  {representative.name} ... "
+                    f"{Fore.YELLOW}WAITING{Style.RESET_ALL} — {reason}"
+                )
+            continue
+
         if id(plan) in preflight_failures:
             reason = preflight_failures[id(plan)]
             representative = plan.source_path
@@ -1877,13 +2062,82 @@ def _screens_matching_resolution(
     return matches
 
 
+def _resolved_codec_id(specs: MediaSpecs) -> str | None:
+    if specs.codec_id:
+        return specs.codec_id
+    return identify_codec(specs.codec_name, specs.profile, specs.codec_tag)
+
+
+def _report_media_signals(
+    specs: MediaSpecs,
+    warnings: list[str],
+    infos: list[str] | None,
+) -> None:
+    """Alpha and bit depth are info. Variable frame rate is a warning.
+
+    No config key covers alpha, so it never changes the action. VFR is always
+    a warning for video, including when frame-rate strictness is ignore.
+    """
+    if infos is not None:
+        line = picture_info_line(
+            pix_fmt=specs.pix_fmt,
+            bit_depth=specs.bit_depth,
+            has_alpha=specs.has_alpha,
+            codec_id=_resolved_codec_id(specs),
+            codec_label=specs.codec_label,
+            bit_depth_label=specs.bit_depth_label,
+        )
+        if line and line not in infos:
+            infos.append(line)
+    if is_still_media_kind(specs.media_kind):
+        return
+    reason = specs.vfr_reason
+    if reason is None and specs.variable_frame_rate:
+        reason = (
+            "This file looks like variable frame rate. Playback may stutter."
+        )
+    if reason and reason not in warnings:
+        warnings.append(reason)
+
+
+def _check_codec(
+    specs: MediaSpecs,
+    config: ShowConfig,
+    warnings: list[str],
+    failures: list[str],
+    _apply: Callable[[str, str], None],
+) -> None:
+    """Route on the identified codec id. Stills never reach this."""
+    identifier = _resolved_codec_id(specs)
+    label = specs.codec_label
+    if identifier is None or identifier not in config.expected_codecs:
+        _apply(
+            config.validation_strictness["codec"],
+            codec_rejection_message(
+                identifier=identifier,
+                label=label,
+                codec_name=specs.codec_name,
+                profile=specs.profile,
+                codec_tag=specs.codec_tag,
+            ),
+        )
+        return
+    if identifier not in config.preferred_codecs:
+        _apply(
+            config.validation_strictness["codec_flavor"],
+            codec_flavor_message(identifier, label),
+        )
+
+
 def validate_file_specs_flat(
     specs: MediaSpecs,
     config: ShowConfig,
     warnings: list[str],
     failures: list[str],
+    infos: list[str] | None = None,
 ) -> None:
     """Validate specs against the union of all configured screen profiles."""
+    _report_media_signals(specs, warnings, infos)
     if is_still_media_kind(specs.media_kind):
         _validate_still_image_specs(
             specs, config, warnings, failures, flat_mode=True,
@@ -1982,24 +2236,7 @@ def validate_file_specs_flat(
                 f"one of ({channels_label})",
             )
 
-    if specs.codec_tag:
-        identifier = codec_tag_to_identifier(specs.codec_tag)
-        if identifier is None or identifier not in config.expected_codecs:
-            codec_label = identifier or specs.codec_tag
-            _apply(
-                strictness["codec"],
-                f"Codec '{codec_label}' is not in expected_codecs",
-            )
-        elif identifier not in config.preferred_codecs:
-            _apply(
-                strictness["codec_flavor"],
-                f"Codec '{identifier}' is acceptable but not preferred",
-            )
-    elif specs.codec_name:
-        _apply(
-            strictness["codec"],
-            f"Unknown codec: {specs.codec_name} (no recognised ProRes tag)",
-        )
+    _check_codec(specs, config, warnings, failures, _apply)
 
 
 def validate_file_specs(
@@ -2010,8 +2247,10 @@ def validate_file_specs(
     *,
     parsed: ParsedFilename | None = None,
     target_screen_id: str | None = None,
+    infos: list[str] | None = None,
 ) -> None:
     """Fill warnings/failures based on spec comparison. Modifies lists in place."""
+    _report_media_signals(specs, warnings, infos)
     if is_still_media_kind(specs.media_kind):
         _validate_still_image_specs(
             specs,
@@ -2091,22 +2330,7 @@ def validate_file_specs(
                 f"Framerate is {specs.framerate:.3f}, {label} expects {expected.framerate}",
             )
 
-    # Codec (show-level)
-    if specs.codec_tag:
-        identifier = codec_tag_to_identifier(specs.codec_tag)
-        if identifier is None or identifier not in config.expected_codecs:
-            codec_label = identifier or specs.codec_tag
-            _apply(
-                strictness["codec"],
-                f"Codec '{codec_label}' is not in expected_codecs",
-            )
-        elif identifier not in config.preferred_codecs:
-            _apply(
-                strictness["codec_flavor"],
-                f"Codec '{identifier}' is acceptable but not preferred",
-            )
-    elif specs.codec_name:
-        _apply(strictness["codec"], f"Unknown codec: {specs.codec_name} (no recognised ProRes tag)")
+    _check_codec(specs, config, warnings, failures, _apply)
 
     if specs.color_space and expected.color_space is not None and specs.color_space != expected.color_space:
         _apply(
@@ -2151,11 +2375,14 @@ def _print_file_plan_line(plan: FilePlan) -> None:
     filename = plan.source_path.name
     size_str = format_filesize(plan.source_path.stat().st_size)
 
-    try:
-        rel_dest = plan.destination_path.relative_to(plan.destination_path.parents[2])
-        dest_label = f"Media\\{plan.destination_path.parent.name}\\"
-    except (ValueError, IndexError):
-        dest_label = str(plan.destination_path.parent)
+    if plan.action is Action.HOLD:
+        dest_label = LEFT_IN_DROP
+    else:
+        try:
+            rel_dest = plan.destination_path.relative_to(plan.destination_path.parents[2])
+            dest_label = f"Media\\{plan.destination_path.parent.name}\\"
+        except (ValueError, IndexError):
+            dest_label = str(plan.destination_path.parent)
 
     if plan.action == Action.COPY:
         prefix = f"{Fore.GREEN}  ✓ COPY    {Style.RESET_ALL}"
@@ -2163,6 +2390,8 @@ def _print_file_plan_line(plan: FilePlan) -> None:
         prefix = f"{Fore.YELLOW}  ⚠ COPY    {Style.RESET_ALL}"
     elif plan.action == Action.ROUTE_TO_REVIEW:
         prefix = f"{Fore.RED}  ✗ REVIEW  {Style.RESET_ALL}"
+    elif plan.action == Action.HOLD:
+        prefix = f"{Fore.YELLOW}  ~ WAIT    {Style.RESET_ALL}"
     else:  # SKIP_IDENTICAL
         prefix = f"{Fore.CYAN}{Style.DIM}  • SKIP    {Style.RESET_ALL}"
 

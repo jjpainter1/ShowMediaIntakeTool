@@ -20,6 +20,10 @@ import cli_intake
 from modules.ffprobe_wrapper import MediaSpecs
 from modules.filename_parser import FullMatch, ParsedFilename
 from modules.intake_lock import show_intake_lock
+import modules.file_stability as file_stability
+
+# Keep the suite fast. The growing-file test sets its own window.
+file_stability.STABILITY_WINDOW_SEC = 0.0
 
 
 def _app_version() -> str:
@@ -639,10 +643,20 @@ def test_plan_table_prints_on_a_narrow_console() -> None:
         failures=["Slug uses an em dash — which cp437 cannot store."],
     )
     stream = Narrow()
-    with patch("sys.stdout", stream):
+    with (
+        patch("sys.stdout", stream),
+        patch(
+            "modules.cli_batch.shutil.get_terminal_size",
+            return_value=os.terminal_size((80, 24)),
+        ),
+    ):
         print_plan_table([plan], show, verbose=True)
     written = "".join(stream.chunks)
-    assert "SCR01_Opening_v01_20260618.mov" in written
+    written.encode("cp437")
+    # An 80-column row truncates this name. The prefix is what still shows.
+    assert "SCR01_Opening" in written
+    assert "Send to _REVIEW" in written
+    assert "cp437" in written
     assert "—" not in written
     print("PASS  the plan table prints on a cp437 console")
 
@@ -916,6 +930,171 @@ def test_glyphs_do_not_crash_on_cp1252() -> None:
     print("PASS  warning and success marks survive a cp1252 console")
 
 
+def test_held_file_in_table_and_json() -> None:
+    """A growing file is a short table label, a summary count, and results.waiting."""
+    from modules.cli_batch import format_plan_table
+    from modules.file_stability import STILL_BEING_WRITTEN, StabilityResult
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    name = "SCR01_OpeningNightTransfer_v01_20260618.mov"
+    plan = FilePlan(
+        source_path=Path(name),
+        parsed=_match(name),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "_REVIEW" / name,
+        action=Action.HOLD,
+        infos=[
+            STILL_BEING_WRITTEN,
+            "Pixel format yuv422p10le, 10-bit, no alpha channel.",
+        ],
+    )
+    table = format_plan_table([plan], show, verbose=False, width=80)
+    table.encode("cp1252")
+    for line in table.splitlines():
+        assert len(line) <= 80, (len(line), line)
+    row = _row_containing(table, "SCR01_Opening")
+    assert "Still writing" in row, row
+    assert "Still writing…" not in row
+    assert "(left in drop)" in row, row
+    assert "_REVIEW" not in row
+    assert "Still being" in row
+    assert "Pixel format" not in row
+    assert "(+1 more)" in row
+
+    def unstable(paths, window_sec=None, sleep=None):
+        del window_sec, sleep
+        return {
+            str(path): StabilityResult(False, STILL_BEING_WRITTEN, "size 1 -> 2")
+            for path in paths
+        }
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        restore = _quiet_data_root(root)
+        try:
+            real_show = _write_show(root)
+            source = root / "delivery"
+            clip = "SCR01_Opening_v01_20260618.mov"
+            _plant(source / clip, b"still-growing")
+            dry = _Capture()
+            with (
+                _patches()[0],
+                _patches()[1],
+                _patches()[2],
+                patch("modules.intake.assess_stability", side_effect=unstable),
+            ):
+                dry_code = dry.run(
+                    ["intake", "--show", str(real_show), "--source", str(source), "--dry-run"]
+                )
+            assert dry_code == 0, dry.err.getvalue()
+            assert "Still writing" in dry.out.getvalue()
+            assert "(left in drop)" in dry.out.getvalue()
+            assert "_REVIEW\\" not in dry.out.getvalue()
+            assert _intake_logs(real_show) == []
+
+            copied = _Capture()
+            with (
+                _patches()[0],
+                _patches()[1],
+                _patches()[2],
+                patch("modules.intake.assess_stability", side_effect=unstable),
+            ):
+                code = copied.run(
+                    ["intake", "--show", str(real_show), "--source", str(source), "--yes", "--json"]
+                )
+            assert code == 0, copied.err.getvalue()
+            payload = json.loads(copied.out.getvalue())
+            assert payload["exit_code"] == 0
+            assert payload["results"]["waiting"] == 1
+            assert payload["results"]["failed"] == 0
+            assert payload["results"]["copied"] == 0
+            assert payload["items"][0]["action"] == "HOLD"
+            assert payload["items"][0]["outcome"] == "waiting"
+            assert payload["items"][0]["destination"] is None
+            assert "still being written" in payload["message"]
+            log_path = Path(payload["log_path"])
+            assert log_path.is_file()
+            assert log_path in _intake_logs(real_show)
+            stderr = [line for line in copied.err.getvalue().splitlines() if line.strip()]
+            assert len(stderr) == 1, stderr
+            assert "1 still being written" in stderr[0]
+            assert "Copy finished" not in copied.err.getvalue()
+            assert "Log:" not in copied.err.getvalue()
+            assert not (real_show / "Media" / "SCR01" / clip).exists()
+        finally:
+            restore()
+    print("PASS  a held file fits the table and is counted in --json")
+
+
+def test_note_column_leads_with_the_rejection() -> None:
+    """Pixel-format info stays behind a rejection so the first note is the one that matters."""
+    from modules.cli_batch import format_plan_table
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    rejection = "DXV (config id 'dxv') is not in the allowed list for this show."
+    picture = "Pixel format rgba, 8-bit, alpha unknown."
+    plan = FilePlan(
+        source_path=Path("SCR01_Backdrop_v01_20261214.mov"),
+        parsed=_match("SCR01_Backdrop_v01_20261214.mov"),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "_REVIEW" / "SCR01_Backdrop_v01_20261214.mov",
+        action=Action.ROUTE_TO_REVIEW,
+        failures=[rejection],
+        infos=[picture],
+    )
+    table = format_plan_table([plan], show, verbose=False, width=80)
+    for line in table.splitlines():
+        assert len(line) <= 80, (len(line), line)
+    row = _row_containing(table, "SCR01_Backdrop")
+    assert "DXV" in row, row
+    assert "Pixel format" not in row
+    assert "(+1 more)" in row
+    loud = format_plan_table([plan], show, verbose=True, width=80)
+    flat = " ".join(line.strip() for line in loud.splitlines())
+    assert picture in flat
+    assert rejection in flat
+    print("PASS  the note column leads with the rejection")
+
+
+def test_verbose_notes_wrap_on_word_boundaries() -> None:
+    from modules.cli_batch import format_plan_table
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    reason = (
+        "Variable frame rate: the header says 30 fps but it averages 16.09 fps. "
+        "Playback may stutter on the media server."
+    )
+    name = "SCR01_Opening_v01_20260618.mov"
+    plan = FilePlan(
+        source_path=Path(name),
+        parsed=_match(name),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "SCR01" / name,
+        action=Action.COPY_WITH_WARNING,
+        warnings=[reason],
+    )
+    table = format_plan_table([plan], show, verbose=True, width=80)
+    lines = table.splitlines()
+    for line in lines:
+        assert len(line) <= 80, (len(line), line)
+    assert "ack may" not in table
+    note_at = lines[0].index("Note")
+    continued = [line for line in lines if line.startswith(" " * note_at) and line[note_at:].strip()]
+    assert continued, table
+    for line in continued:
+        assert line[:note_at].strip() == ""
+        assert not line[note_at:].startswith("ack")
+    flat = " ".join(line.strip() for line in lines)
+    assert reason in flat
+    print("PASS  verbose notes wrap on word boundaries")
+
+
 def main() -> int:
     tests = [
         test_no_args_stays_interactive,
@@ -932,7 +1111,10 @@ def main() -> int:
         test_plan_table_is_one_row_per_file,
         test_plan_table_details_and_verbose,
         test_plan_table_fits_in_80_columns,
+        test_held_file_in_table_and_json,
+        test_note_column_leads_with_the_rejection,
         test_plan_table_prints_on_a_narrow_console,
+        test_verbose_notes_wrap_on_word_boundaries,
         test_json_stderr_is_summary_only,
         test_json_verbose_prints_the_plan,
         test_dry_run_and_missing_yes_write_no_intake_log,

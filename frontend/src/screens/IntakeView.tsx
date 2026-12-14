@@ -24,6 +24,7 @@ import {
 } from '../lib/api'
 import { pickDeliverySource } from '../lib/folderPicker'
 import { formatFileSize } from '../lib/format'
+import { planMediaBadges, type MediaBadge } from '../lib/mediaBadges'
 import { getIntakeSourcePath, saveIntakeSourcePath } from '../lib/intakeSourceStorage'
 
 type IntakePhase = 'select' | 'scanning' | 'plan' | 'copying' | 'complete'
@@ -56,6 +57,8 @@ function actionBadge(action: IntakeAction): { label: string; className: string }
       return { label: '✗ REVIEW', className: 'intake-badge-fail' }
     case 'SKIP_IDENTICAL':
       return { label: '• SKIP', className: 'intake-badge-skip' }
+    case 'HOLD':
+      return { label: 'WAIT', className: 'intake-badge-wait' }
   }
 }
 
@@ -79,35 +82,19 @@ function fileNameOf(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-function resolutionLabel(plan: IntakeFilePlan): string {
-  const { specs } = plan
-  if (!specs?.width || !specs.height) {
-    return '—'
+function MediaBadgeRow({ badges }: { badges: MediaBadge[] }) {
+  if (badges.length === 0) {
+    return <>—</>
   }
-  return `${specs.width}×${specs.height}`
-}
-
-function codecLabel(plan: IntakeFilePlan): string {
-  const kind = plan.media_kind ?? plan.specs?.media_kind
-  if (kind === 'image_sequence') {
-    return 'sequence'
-  }
-  if (kind === 'image') {
-    return 'still'
-  }
-  return plan.specs?.codec ?? '—'
-}
-
-function fpsLabel(plan: IntakeFilePlan): string {
-  const kind = plan.media_kind ?? plan.specs?.media_kind
-  if (kind === 'image' || kind === 'image_sequence') {
-    return 'N/A'
-  }
-  const fps = plan.specs?.framerate
-  if (fps == null) {
-    return '—'
-  }
-  return fps.toFixed(3)
+  return (
+    <span className="media-badges">
+      {badges.map((badge) => (
+        <span key={badge.key} className={`media-badge media-badge-${badge.tone}`}>
+          {badge.text}
+        </span>
+      ))}
+    </span>
+  )
 }
 
 function sortPlans(plans: IntakeFilePlan[], key: SortKey, asc: boolean): IntakeFilePlan[] {
@@ -249,9 +236,10 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     )
     const reviewPlans = plans.filter((p) => p.action === 'ROUTE_TO_REVIEW')
     const skipPlans = plans.filter((p) => p.action === 'SKIP_IDENTICAL')
+    const holdPlans = plans.filter((p) => p.action === 'HOLD')
     const copyBytes = copyPlans.reduce((sum, p) => sum + p.size_bytes, 0)
     const conflicts = plans.filter((p) => p.version_conflict)
-    return { copyPlans, reviewPlans, skipPlans, copyBytes, conflicts }
+    return { copyPlans, reviewPlans, skipPlans, holdPlans, copyBytes, conflicts }
   }, [scanResult])
 
   const resetToSelect = useCallback(() => {
@@ -316,7 +304,9 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     setError(null)
     setPhase('copying')
     setCopyLog([])
-    const actionable = scanResult.plans.filter((p) => p.action !== 'SKIP_IDENTICAL')
+    const actionable = scanResult.plans.filter(
+      (p) => p.action !== 'SKIP_IDENTICAL' && p.action !== 'HOLD',
+    )
     const totalFiles = actionable.reduce((sum, plan) => sum + planFileCount(plan), 0)
     const jobBytesTotal = actionable.reduce((sum, plan) => sum + plan.size_bytes, 0)
     copyDoneRef.current = 0
@@ -338,7 +328,16 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
         scanResult.scan_id,
         (progress) => {
           const total = progress.total || totalFiles
-          if (progress.status === 'skipped') {
+          if (progress.status === 'skipped' || progress.status === 'waiting') {
+            if (progress.status === 'waiting') {
+              setCopyLog((prev) => [
+                ...prev,
+                {
+                  text: `${progress.filename} — ${progress.message ?? 'Still being written.'}`,
+                  tone: 'default',
+                },
+              ])
+            }
             return
           }
 
@@ -615,6 +614,14 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
           <span>
             {summary.skipPlans.length} to skip
           </span>
+          {summary.holdPlans.length > 0 && (
+            <>
+              <span className="intake-summary-sep">·</span>
+              <span>
+                {summary.holdPlans.length} still being written
+              </span>
+            </>
+          )}
         </footer>
       </div>
     )
@@ -647,6 +654,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     const copiedItems = items.filter((item) => item.outcome === 'copied')
     const reviewItems = items.filter((item) => item.outcome === 'routed_to_review')
     const skippedItems = items.filter((item) => item.outcome === 'skipped')
+    const waitingItems = items.filter((item) => item.outcome === 'waiting')
     const copiedBytes = copiedItems.reduce((sum, item) => {
       const plan = scanResult.plans.find((candidate) => candidate.source_path === item.source)
       if (!plan) {
@@ -722,6 +730,24 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
                   </li>
                 )
               })}
+            </ul>
+          </ResultsSection>
+        )}
+
+        {waitingItems.length > 0 && (
+          <ResultsSection
+            title={`WAIT ${waitingItems.length} still being written · not copied`}
+            tone="muted"
+            open
+            onToggle={() => undefined}
+          >
+            <ul className="intake-results-list">
+              {waitingItems.map((item) => (
+                <li key={`${item.source}-wait`}>
+                  <span>{fileNameOf(item.source)}</span>
+                  {item.reason && <p className="intake-sub-info">{item.reason}</p>}
+                </li>
+              ))}
             </ul>
           </ResultsSection>
         )}
@@ -888,6 +914,11 @@ function PlanTableRows({
   plan: IntakeFilePlan
   badge: { label: string; className: string }
 }) {
+  const badges = planMediaBadges(
+    plan.specs,
+    plan.media_kind ?? plan.specs?.media_kind,
+    plan.spec_status,
+  )
   return (
     <>
       <tr className="intake-row-main">
@@ -902,19 +933,21 @@ function PlanTableRows({
         </td>
         <td>{formatFileSize(plan.size_bytes)}</td>
         <td className={`intake-spec-${plan.spec_status.resolution}`}>
-          {resolutionLabel(plan)}
+          <MediaBadgeRow badges={badges.resolution} />
         </td>
         <td className={`intake-spec-${plan.spec_status.codec}`}>
-          {codecLabel(plan)}
+          <MediaBadgeRow badges={badges.codec} />
         </td>
-        <td className={`intake-spec-${plan.spec_status.fps}`}>{fpsLabel(plan)}</td>
+        <td className={`intake-spec-${plan.spec_status.fps}`}>
+          <MediaBadgeRow badges={badges.fps} />
+        </td>
         <td className="intake-dest">{plan.destination_label}</td>
       </tr>
-      {plan.infos?.map((info) => (
-        <tr key={`i-${info}`} className="intake-row-sub intake-row-info">
+      {plan.failures.map((failure) => (
+        <tr key={`f-${failure}`} className="intake-row-sub intake-row-fail">
           <td />
           <td colSpan={6}>
-            INFO: {info}
+            FAIL: {failure}
           </td>
         </tr>
       ))}
@@ -926,11 +959,11 @@ function PlanTableRows({
           </td>
         </tr>
       ))}
-      {plan.failures.map((f) => (
-        <tr key={`f-${f}`} className="intake-row-sub intake-row-fail">
+      {plan.infos?.map((info) => (
+        <tr key={`i-${info}`} className="intake-row-sub intake-row-info">
           <td />
           <td colSpan={6}>
-            FAIL: {f}
+            INFO: {info}
           </td>
         </tr>
       ))}

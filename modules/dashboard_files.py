@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from modules.config import ShowConfig
-from modules.ffprobe_wrapper import codec_tag_to_identifier, probe_file
+from modules.ffprobe_wrapper import probe_file
+from modules.media_validation import codec_display_label, identify_codec
 from modules.filename_parser import FullMatch, parse_filename
 from modules.intake import validate_file_specs, validate_filename
 from modules.media_formats import (
@@ -17,14 +18,16 @@ from modules.media_formats import (
 
 
 def _codec_label(specs, filename: str) -> str | None:
+    if specs.codec_label:
+        return specs.codec_label
+    identifier = specs.codec_id or identify_codec(specs.codec_name, specs.profile, specs.codec_tag)
+    label = codec_display_label(identifier, profile=specs.profile, codec_name=specs.codec_name)
+    if label:
+        return label
     if is_still_media_kind(specs.media_kind):
         if specs.media_kind == "image_sequence":
             return "sequence"
         return "still"
-    if specs.codec_tag:
-        return codec_tag_to_identifier(specs.codec_tag) or specs.codec_tag
-    if specs.codec_name:
-        return specs.codec_name
     if is_recognized_still_extension(Path(filename).suffix):
         return "still"
     return None
@@ -107,6 +110,14 @@ def _build_file_row(
             "height": specs.height,
             "framerate": display_framerate,
             "codec": _codec_label(specs, logical_name),
+            "codec_label": specs.codec_label,
+            "profile": specs.profile,
+            "pix_fmt": specs.pix_fmt,
+            "bit_depth": specs.bit_depth,
+            "bit_depth_label": specs.bit_depth_label,
+            "has_alpha": specs.has_alpha,
+            "variable_frame_rate": specs.variable_frame_rate,
+            "avg_framerate": specs.avg_framerate,
             "media_kind": specs.media_kind,
             "probe_succeeded": specs.probe_succeeded,
             "frame_count": frame_count if sequence else None,

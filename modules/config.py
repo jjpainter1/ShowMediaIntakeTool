@@ -684,12 +684,19 @@ def create_starter_config(show_root: Path) -> Path:
 
 
 def save_config(show_root: Path, data: dict) -> Path:
-    """Validate and write show_config.json. Returns the config path."""
+    """Validate and write show_config.json. Returns the config path.
+
+    The previous file is left untouched until an atomic replace. A one-generation
+    backup is written to show_config.json.bak when a config already exists.
+    """
+    from modules.fsutil import atomic_write_text
+
     validate_config(data, for_save=True)
     config_path = show_root / "show_config.json"
-    config_path.write_text(
+    atomic_write_text(
+        config_path,
         json.dumps(data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
+        keep_backup=True,
     )
     return config_path
 
@@ -770,14 +777,14 @@ def migrate_v1_config(show_root: Path) -> Path:
             "Remove or rename it manually, then retry migration."
         )
 
-    # Write backup before touching the original
-    backup_path.write_text(original_text, encoding="utf-8")
+    from modules.fsutil import atomic_write_text
 
-    # Build v2 dict and overwrite the original
+    # Write backup before touching the original. Both writes are atomic.
+    atomic_write_text(backup_path, original_text)
     v2_data = migrate_v1_to_v2(data)
-    config_path.write_text(
+    atomic_write_text(
+        config_path,
         json.dumps(v2_data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
     )
 
     return backup_path

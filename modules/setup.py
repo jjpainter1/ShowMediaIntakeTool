@@ -140,9 +140,11 @@ def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) 
             if res.startswith("REPLACE") or (res and not re.fullmatch(r"\d+x\d+", res)):
                 screen["resolution"] = ""
 
-    config_path.write_text(
+    from modules.fsutil import atomic_write_text
+
+    atomic_write_text(
+        config_path,
         json.dumps(data, indent=2, ensure_ascii=False),
-        encoding="utf-8",
     )
 
 

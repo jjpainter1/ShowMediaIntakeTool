@@ -13,7 +13,8 @@ if (-not (Test-Path $python)) {
 $tests = @(
     "scripts\test_filename_parser.py",
     "scripts\test_intake_routing.py",
-    "scripts\test_media_intake.py"
+    "scripts\test_media_intake.py",
+    "scripts\test_config_resilience.py"
 )
 
 $failures = 0

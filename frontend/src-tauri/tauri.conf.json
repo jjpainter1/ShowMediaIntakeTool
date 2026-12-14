@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Show Media Intake Tool v2.2.1",
         "width": 1280,
         "height": 800,

@@ -32,7 +32,7 @@ scripts\setup-dev.cmd
 scripts\dev.cmd
 ```
 
-Opens http://localhost:1420. Vite proxies `/api` (including WebSockets) to http://127.0.0.1:18080. Press **Ctrl+C** to stop both. Ports **18080** and **1420** are cleared automatically if still in use.
+Opens http://localhost:1420. Vite proxies `/api` (including WebSockets) to http://127.0.0.1:18080. Press **Ctrl+C** to stop both. The dev frontend stop only ends a Node process on port 1420. The backend stop only ends the Python process this tool started. Nothing else listening on those ports is killed.
 
 **Tauri desktop shell (optional):**
 
@@ -59,8 +59,11 @@ Manual equivalent:
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+$env:SMIT_AUTH = "off"
 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 18080
 ```
+
+Dev mode keeps the port in `version.json` and turns token checks off (`SMIT_AUTH=off`). A packaged launch uses `python -m backend.serve`, which always checks the token, prefers port 18080, and picks another free port if something else already has 18080. It writes `%LOCALAPPDATA%\ShowMediaIntakeTool\runtime.json` (port, token, instance id) and does not stop the other program.
 
 ### React frontend
 
@@ -91,7 +94,7 @@ scripts\npm-dev.cmd
 .\scripts\run-tests.ps1
 ```
 
-Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, and `scripts\test_intake_safety.py`.
+Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, `scripts\test_intake_safety.py`, and `scripts\test_runtime_discovery.py`. Frontend checks: `npm test` in `frontend` (vitest).
 
 To simulate a crash after a config file has been written but before it replaces the live file, set `SMIT_ENABLE_FAULTS=1` and `SMIT_FAULT=config_before_replace`. The process exits after the temporary file is flushed. The next save removes that leftover part file. Leave both variables unset in normal use.
 
@@ -182,8 +185,8 @@ Dropbox can lock files under `node_modules` while syncing. This project sets Vit
 
 ### Backend not reachable in dev
 
-- Confirm `scripts\start-backend.ps1` is running (or use `scripts\dev.cmd`).
-- Check nothing else is bound to port **18080**.
+- Confirm `scripts\start-backend.ps1` is running (or use `scripts\dev.cmd`). Dev auth is off; the browser talks to the Vite proxy and does not read `runtime.json`.
+- If port 18080 is already taken by another program, leave that program running. A packaged launch moves to a free port. Dev mode still uses 18080, so stop the dev backend from its own window (Ctrl+C) rather than killing the other program.
 
 ---
 

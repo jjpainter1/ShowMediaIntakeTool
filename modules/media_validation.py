@@ -445,8 +445,11 @@ def picture_info_line(
     """One plain sentence for the plan. None when ffprobe reported nothing.
 
     ProRes 4444 and 4444 XQ name the profile and alpha, and call the decoder
-    depth a decode depth. Other codecs keep the pixel-format sentence.
+    depth a decode depth. DXV with no texture name does not claim alpha.
+    Other codecs keep the pixel-format sentence.
     """
+    if codec_id == "dxv" and has_alpha is None:
+        return "DXV, alpha can't be read from the file header."
     if codec_id in _PRORES_DECODE_ONLY:
         name = codec_label or "ProRes 4444"
         parts = [name, _alpha_phrase(has_alpha, short=True)]

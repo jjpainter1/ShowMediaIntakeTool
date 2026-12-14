@@ -65,7 +65,7 @@ DXV alpha is not read from `pix_fmt` alone. FFmpeg decodes both DXT1 (no alpha) 
 | `yuva420p` without a texture name | yes (YG10's pixel format) |
 | `rgba` with no texture name, including a profile such as `High` | unknown |
 
-Unknown is reported as "alpha unknown". It is not shown as an alpha badge and it does not fail the file. Container tags `DXDI` and `dxv1` do not say which texture is inside. Current FFmpeg logs the texture while decoding and does not always copy it into `profile`; when `profile` is missing, `rgba` stays unknown.
+Unknown is reported as "DXV, alpha can't be read from the file header." It is not shown as an alpha badge and it does not fail the file. Container tags `DXDI`, `dxv1`, and `DXD3` do not say which texture is inside. ffmpeg 8.1.1 reports an encoded DXV as `profile=unknown`, `codec_tag_string=DXD3`, and `pix_fmt=rgba`, with no texture name. `DXD3` is not treated as alpha, because a Resolume DXV3 file can carry alpha under the same tag.
 
 H.264 profile (Baseline, Main, High) does not change the config id. The word is only part of the label.
 

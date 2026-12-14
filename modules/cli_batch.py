@@ -13,6 +13,7 @@ import json
 import logging
 import shutil
 import sys
+import textwrap
 from pathlib import Path
 
 from modules.config import (
@@ -416,29 +417,16 @@ def _more_hint(extra: int) -> str:
     return f" (+{extra} more)"
 
 
-def _wrap_detail(text: str, table_width: int) -> list[str]:
-    """Indent a full reason, breaking it so the line stays inside the terminal."""
-    indent = "    "
-    room = table_width - len(indent)
-    if room < 8:
-        indent = "  "
-        room = max(1, table_width - len(indent))
-    if len(text) <= room:
-        return [indent + text]
-    lines: list[str] = []
-    rest = text
-    while rest:
-        lines.append(indent + rest[:room])
-        rest = rest[room:]
-    return lines
-
-
-def _verbose_details(plan: FilePlan, note: str, shown_note: str) -> list[str]:
-    """Every reason --verbose should print. Skip one that is already fully visible."""
-    reasons = [text.strip() for text in _reasons(plan) if text and text.strip()]
-    if shown_note == note and note:
-        return [text for text in reasons if text != note]
-    return reasons
+def _wrap_note(text: str, note_width: int) -> list[str]:
+    """Split one reason on word boundaries so each piece fits the note column."""
+    width = max(note_width, 1)
+    parts = textwrap.wrap(
+        text,
+        width=width,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    return parts or [text]
 
 
 def format_plan_table(
@@ -482,8 +470,26 @@ def format_plan_table(
         ).rstrip(),
         _TABLE_INDENT + _TABLE_GAP.join("-" * column for column in widths),
     ]
+    note_at = (
+        len(_TABLE_INDENT)
+        + widths[0]
+        + len(_TABLE_GAP)
+        + widths[1]
+        + len(_TABLE_GAP)
+        + widths[2]
+        + len(_TABLE_GAP)
+    )
     for label, action, dest, note, hint, plan in prepared:
-        shown_note = _fit_note(note, hint, widths[3])
+        reasons = [text.strip() for text in _reasons(plan) if text and text.strip()]
+        if verbose and reasons:
+            wrapped = _wrap_note(reasons[0], widths[3])
+            shown_note = wrapped[0]
+            pending = wrapped[1:]
+            for reason in reasons[1:]:
+                pending.extend(_wrap_note(reason, widths[3]))
+        else:
+            shown_note = _fit_note(note, hint, widths[3])
+            pending = []
         cells = [
             _fit_file_label(label, widths[0]),
             _ellipsis_end(action, widths[1]),
@@ -494,9 +500,9 @@ def format_plan_table(
             cell.ljust(widths[index]) for index, cell in enumerate(cells)
         )
         lines.append(row.rstrip())
-        if verbose:
-            for reason in _verbose_details(plan, note, shown_note):
-                lines.extend(_wrap_detail(reason, table_width))
+        indent = " " * note_at
+        for part in pending:
+            lines.append(indent + part)
     if hidden and not verbose:
         lines.append(f"{_TABLE_INDENT}{_VERBOSE_FOOTER}")
     return "\n".join(lines)

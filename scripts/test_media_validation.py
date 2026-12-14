@@ -104,6 +104,7 @@ def test_codec_families_from_fixtures() -> None:
         "hap_q_alpha.json": ("hap_q_alpha", "HAP Q Alpha", True, 8),
         "hap7.json": ("hap7", "HAP 7", False, 8),
         "dxv.json": ("dxv", "DXV High", None, 8),
+        "dxv_dxd3.json": ("dxv", "DXV", None, 8),
         "dxv_dxt1.json": ("dxv", "DXV DXT1", False, 8),
         "dxv_dxt5.json": ("dxv", "DXV DXT5", True, 8),
         "dxv_ycg6.json": ("dxv", "DXV YCG6", False, 8),
@@ -179,11 +180,20 @@ def test_alpha_is_info_not_a_route() -> None:
 
 
 def test_dxv_rgba_is_not_alpha_unless_the_texture_says_so() -> None:
-    unknown, _warnings, _failures, infos = _judge("dxv.json", _config(["dxv"]))
-    assert unknown.has_alpha is None
+    # ffmpeg 8.1.1: profile unknown, tag DXD3, pix_fmt rgba, no texture name.
+    # DXD3 is not alpha. Resolume DXV3 can carry alpha under that same tag.
+    unknown, _warnings, _failures, infos = _judge("dxv_dxd3.json", _config(["dxv"]))
+    assert unknown.codec_id == "dxv"
+    assert unknown.codec_label == "DXV"
+    assert unknown.profile is None
+    assert unknown.codec_tag == "DXD3"
     assert unknown.pix_fmt == "rgba"
-    assert any("alpha unknown" in item.lower() for item in infos)
+    assert unknown.has_alpha is None
+    assert "DXV, alpha can't be read from the file header." in infos
     assert not any("with an alpha channel" in item.lower() for item in infos)
+    older, _w2, _f2, older_infos = _judge("dxv.json", _config(["dxv"]))
+    assert older.has_alpha is None
+    assert "DXV, alpha can't be read from the file header." in older_infos
     dxt1 = _specs("dxv_dxt1.json")
     assert dxt1.pix_fmt == "rgba"
     assert dxt1.has_alpha is False

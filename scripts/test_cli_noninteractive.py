@@ -643,10 +643,20 @@ def test_plan_table_prints_on_a_narrow_console() -> None:
         failures=["Slug uses an em dash — which cp437 cannot store."],
     )
     stream = Narrow()
-    with patch("sys.stdout", stream):
+    with (
+        patch("sys.stdout", stream),
+        patch(
+            "modules.cli_batch.shutil.get_terminal_size",
+            return_value=os.terminal_size((80, 24)),
+        ),
+    ):
         print_plan_table([plan], show, verbose=True)
     written = "".join(stream.chunks)
-    assert "SCR01_Opening_v01_20260618.mov" in written
+    written.encode("cp437")
+    # An 80-column row truncates this name. The prefix is what still shows.
+    assert "SCR01_Opening" in written
+    assert "Send to _REVIEW" in written
+    assert "cp437" in written
     assert "—" not in written
     print("PASS  the plan table prints on a cp437 console")
 
@@ -1044,9 +1054,45 @@ def test_note_column_leads_with_the_rejection() -> None:
     assert "Pixel format" not in row
     assert "(+1 more)" in row
     loud = format_plan_table([plan], show, verbose=True, width=80)
-    assert picture in loud
-    assert rejection in loud
+    flat = " ".join(line.strip() for line in loud.splitlines())
+    assert picture in flat
+    assert rejection in flat
     print("PASS  the note column leads with the rejection")
+
+
+def test_verbose_notes_wrap_on_word_boundaries() -> None:
+    from modules.cli_batch import format_plan_table
+    from modules.intake import Action, FilePlan
+
+    show = Path("/shows/Demo_20260618")
+    reason = (
+        "Variable frame rate: the header says 30 fps but it averages 16.09 fps. "
+        "Playback may stutter on the media server."
+    )
+    name = "SCR01_Opening_v01_20260618.mov"
+    plan = FilePlan(
+        source_path=Path(name),
+        parsed=_match(name),
+        specs=None,
+        target_screen="SCR01",
+        destination_path=show / "Media" / "SCR01" / name,
+        action=Action.COPY_WITH_WARNING,
+        warnings=[reason],
+    )
+    table = format_plan_table([plan], show, verbose=True, width=80)
+    lines = table.splitlines()
+    for line in lines:
+        assert len(line) <= 80, (len(line), line)
+    assert "ack may" not in table
+    note_at = lines[0].index("Note")
+    continued = [line for line in lines if line.startswith(" " * note_at) and line[note_at:].strip()]
+    assert continued, table
+    for line in continued:
+        assert line[:note_at].strip() == ""
+        assert not line[note_at:].startswith("ack")
+    flat = " ".join(line.strip() for line in lines)
+    assert reason in flat
+    print("PASS  verbose notes wrap on word boundaries")
 
 
 def main() -> int:
@@ -1068,6 +1114,7 @@ def main() -> int:
         test_held_file_in_table_and_json,
         test_note_column_leads_with_the_rejection,
         test_plan_table_prints_on_a_narrow_console,
+        test_verbose_notes_wrap_on_word_boundaries,
         test_json_stderr_is_summary_only,
         test_json_verbose_prints_the_plan,
         test_dry_run_and_missing_yes_write_no_intake_log,

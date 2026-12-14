@@ -15,7 +15,7 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - When a copy fails, the screen shows a plain-language sentence. The technical detail is written to the log.
 - A duplicate-filename warning names only the other folders that contain that same filename.
 - The command-line tool prints a warning when a config loaded with default settings. If input ends at the "fix the config" prompt, it stops with a short message instead of a traceback.
-- On Windows, a second copy can read who is already copying. The lock no longer covers the note that says who started it and when.
+- On Windows, a second copy can read who is already copying. The lock note is written at the start of the file, and the lock itself is a later byte, so the note stays readable.
 - The backend prefers port 18080 and, if something else already has that port, picks a free one. It does not stop the other program. Each launch writes a small runtime file (port, token, and instance id) under `%LOCALAPPDATA%\ShowMediaIntakeTool` and checks that token on every request. A second backend exits instead of starting. The desktop app reads the port from that file, and a second window focuses the one already open.
 - The launch screen says "Connecting to the backend…" and keeps trying while the helper starts, including when the window opens first. If it still can't connect, the message is plain language. Raw "Bad Gateway" and "connection refused" text is not shown.
 

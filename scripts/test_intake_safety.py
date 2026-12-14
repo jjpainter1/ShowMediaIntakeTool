@@ -712,17 +712,26 @@ def test_busy_message_reads_note_beside_the_lock_byte() -> None:
     assert LOCK_REGION_OFFSET >= 4096
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / ".intake.lock"
-        note = json.dumps(
+        payload = json.dumps(
             {"who": "GUI", "started_at": "2026-12-14T15:04:00", "pid": 99}
         ).encode("utf-8")
-        buf = bytearray(LOCK_REGION_OFFSET + 1)
-        buf[: len(note)] = note
-        buf[LOCK_REGION_OFFSET] = 1
-        path.write_bytes(buf)
-        message = _busy_message(path)
-        assert "GUI" in message
-        assert "3:04 PM" in message
-        assert "already running" in message
+
+        def plant(prefix: bytes) -> None:
+            note = prefix + payload + b"\n"
+            assert len(note) < LOCK_REGION_OFFSET
+            buf = bytearray(LOCK_REGION_OFFSET + 1)
+            buf[: len(note)] = note
+            buf[LOCK_REGION_OFFSET] = 1
+            path.write_bytes(buf)
+
+        # Clean layout, then the Windows append-mode layout: a leading NUL
+        # in front of the JSON, with NUL padding out to the lock byte.
+        for prefix in (b"", b"\x00"):
+            plant(prefix)
+            message = _busy_message(path)
+            assert "GUI" in message, prefix
+            assert "3:04 PM" in message, prefix
+            assert "already running" in message
     print("PASS  the busy message can be read beside the lock byte")
 
 

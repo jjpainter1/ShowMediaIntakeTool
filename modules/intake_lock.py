@@ -44,7 +44,9 @@ def _read_lock_info(path: Path) -> dict:
             blob = handle.read(LOCK_REGION_OFFSET)
     except OSError:
         return {}
-    text = blob.split(b"\0", 1)[0].decode("utf-8", errors="replace").strip()
+    # Windows append mode used to ignore seek() and write the lock NUL in
+    # front of the JSON. Keep reading a file that still looks like that.
+    text = blob.strip(b"\x00").decode("utf-8", errors="replace").strip()
     if not text:
         return {}
     try:
@@ -129,7 +131,11 @@ def show_intake_lock(show_root: Path, who: str = "GUI") -> Iterator[None]:
     """Hold the show's intake lock. Raise :class:`IntakeBusyError` if it is taken."""
     path = _lock_path(show_root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+b")
+    # r+b, not append. On Windows, append mode ignores seek() for writes, so
+    # the lock NUL and the JSON note both land at the start of the file.
+    if not path.exists():
+        path.touch()
+    handle = path.open("r+b")
     try:
         try:
             _try_lock(handle)

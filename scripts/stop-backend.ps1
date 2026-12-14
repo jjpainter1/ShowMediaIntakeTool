@@ -5,10 +5,9 @@ param(
 $ErrorActionPreference = "SilentlyContinue"
 . (Join-Path $PSScriptRoot "packaging-common.ps1")
 
-$installRoot = Get-InstallRoot
-$port = Get-BackendPort -InstallRoot $installRoot
-
-if (Stop-PortListeners -Port $port -Quiet:$Quiet) {
+# Stops the backend this app started (the pid in runtime.json or dev-backend.pid).
+# Does not kill whatever happens to be listening on the preferred port.
+if (Stop-OwnedBackend -Quiet:$Quiet) {
     exit 0
 }
 exit 1

@@ -319,9 +319,65 @@ function Get-BackendBaseUrl {
     return "http://127.0.0.1:$(Get-BackendPort -InstallRoot $InstallRoot)"
 }
 
+function Get-SmitDataDir {
+    if (-not $env:LOCALAPPDATA) { return $null }
+    $dir = Join-Path $env:LOCALAPPDATA "ShowMediaIntakeTool"
+    if (-not (Test-Path $dir)) {
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    }
+    return $dir
+}
+
+function Get-RuntimeFilePath {
+    $dir = Get-SmitDataDir
+    if (-not $dir) { return $null }
+    return Join-Path $dir "runtime.json"
+}
+
+function Read-RuntimeFile {
+    $path = Get-RuntimeFilePath
+    if (-not $path -or -not (Test-Path $path)) { return $null }
+    try {
+        return Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+    } catch {
+        return $null
+    }
+}
+
+function Get-RunningInstance {
+    param([string]$InstallRoot = (Get-InstallRoot))
+    $info = Read-RuntimeFile
+    if (-not $info -or -not $info.pid -or -not $info.port) { return $null }
+    $proc = Get-Process -Id ([int]$info.pid) -ErrorAction SilentlyContinue
+    if (-not $proc) { return $null }
+    try {
+        $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($info.port)/api/health" -TimeoutSec 2
+    } catch {
+        return $null
+    }
+    if ($health.app -ne "ShowMediaIntakeTool") { return $null }
+    if ($info.instance_id -and $health.instance_id -and ("$($health.instance_id)" -ne "$($info.instance_id)")) {
+        return $null
+    }
+    return $info
+}
+
+function Get-BackendEndpoint {
+    param([string]$InstallRoot = (Get-InstallRoot))
+    $running = Get-RunningInstance -InstallRoot $InstallRoot
+    if ($running) {
+        return "http://127.0.0.1:$($running.port)"
+    }
+    $info = Read-RuntimeFile
+    if ($info -and $info.port) {
+        return "http://127.0.0.1:$($info.port)"
+    }
+    return Get-BackendBaseUrl -InstallRoot $InstallRoot
+}
+
 function Get-BackendHealthUrl {
     param([string]$InstallRoot = (Get-InstallRoot))
-    return "$(Get-BackendBaseUrl -InstallRoot $InstallRoot)/api/health"
+    return "$(Get-BackendEndpoint -InstallRoot $InstallRoot)/api/health"
 }
 
 function Show-BackendLogTail {
@@ -350,11 +406,26 @@ function Wait-BackendHealth {
         [int]$IntervalMs = 500
     )
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    $healthUrl = Get-BackendHealthUrl -InstallRoot $InstallRoot
     while ((Get-Date) -lt $deadline) {
+        $info = Read-RuntimeFile
+        $healthUrl = $null
+        $expectedId = $null
+        $pidAlive = $false
+        if ($info -and $info.pid) {
+            $pidAlive = $null -ne (Get-Process -Id ([int]$info.pid) -ErrorAction SilentlyContinue)
+        }
+        if ($info -and $info.port -and $pidAlive) {
+            $healthUrl = "http://127.0.0.1:$($info.port)/api/health"
+            $expectedId = $info.instance_id
+        }
+        if (-not $healthUrl) {
+            # Dev uvicorn does not write runtime.json. Fall back to version.json.
+            $healthUrl = "$(Get-BackendBaseUrl -InstallRoot $InstallRoot)/api/health"
+        }
         try {
             $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-            if ($health.status -eq "ok") {
+            $sameInstance = (-not $expectedId) -or (-not $health.instance_id) -or ("$($health.instance_id)" -eq "$expectedId")
+            if ($health.status -eq "ok" -and $sameInstance) {
                 return $health
             }
         } catch {
@@ -363,6 +434,64 @@ function Wait-BackendHealth {
         Start-Sleep -Milliseconds $IntervalMs
     }
     return $null
+}
+
+function Stop-OwnedBackend {
+    param([switch]$Quiet)
+
+    $info = Read-RuntimeFile
+    $path = Get-RuntimeFilePath
+    if ($info -and $info.pid -and $path) {
+        $proc = Get-Process -Id ([int]$info.pid) -ErrorAction SilentlyContinue
+        if (-not $proc) {
+            Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+        } else {
+            $ownsIt = $true
+            if ($info.started_at) {
+                try {
+                    $started = [datetime]::Parse("$($info.started_at)")
+                    $delta = [math]::Abs(($proc.StartTime - $started).TotalSeconds)
+                    if ($delta -gt 15) { $ownsIt = $false }
+                } catch {
+                    $ownsIt = $true
+                }
+            }
+            $apps = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq "Show Media Intake Tool" })
+            if ($apps.Count -gt 0) {
+                if (-not $Quiet) {
+                    Write-Host "A Show Media Intake window is still open. Leaving the backend running."
+                }
+                $ownsIt = $false
+            }
+            if ($ownsIt) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Milliseconds 400
+                $after = Read-RuntimeFile
+                if ($after -and "$($after.instance_id)" -eq "$($info.instance_id)" -and $path) {
+                    Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+                }
+            } elseif (-not $Quiet) {
+                Write-Host "Leaving process $($info.pid) alone."
+            }
+        }
+    }
+
+    $dataDir = Get-SmitDataDir
+    if ($dataDir) {
+        $pidFile = Join-Path $dataDir "dev-backend.pid"
+        if (Test-Path $pidFile) {
+            $raw = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+            $procId = 0
+            if ([int]::TryParse("$raw", [ref]$procId)) {
+                $devProc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+                if ($devProc -and $devProc.ProcessName -match '^python') {
+                    taskkill /F /T /PID $procId | Out-Null
+                }
+            }
+            Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+        }
+    }
+    return $true
 }
 
 function Stop-BackendProcess {
@@ -374,7 +503,8 @@ function Stop-BackendProcess {
 
 function Stop-PortListeners {
     param(
-        [int]$Port,
+        [Parameter(Mandatory = $true)][int]$Port,
+        [Parameter(Mandatory = $true)][string]$ExpectedProcessName,
         [switch]$Quiet
     )
 
@@ -393,8 +523,16 @@ function Stop-PortListeners {
     }
 
     foreach ($procId in $listeners) {
+        $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+        if (-not $proc -or $proc.ProcessName -ne $ExpectedProcessName) {
+            if (-not $Quiet) {
+                $name = if ($proc) { $proc.ProcessName } else { "unknown" }
+                Write-Host "Leaving PID $procId ($name) on port $Port."
+            }
+            continue
+        }
         if (-not $Quiet) {
-            Write-Host "Stopping PID $procId on port $Port (and child processes)..."
+            Write-Host "Stopping $ExpectedProcessName PID $procId on port $Port..."
         }
         taskkill /F /T /PID $procId | Out-Null
     }
@@ -443,6 +581,7 @@ function Test-InstallIntegrity {
     $required = @(
         "requirements.txt"
         "backend\main.py"
+        "backend\serve.py"
         "Show Media Intake Tool.exe"
         "tools\ffmpeg\bin\ffprobe.exe"
     )

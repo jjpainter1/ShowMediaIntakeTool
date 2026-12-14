@@ -48,7 +48,7 @@ def test_runtime_file_round_trip() -> None:
         try:
             info = {
                 "app": APP_ID,
-                "app_version": "2.2.1",
+                "app_version": "2.2.2",
                 "instance_id": "abc",
                 "pid": os.getpid(),
                 "started_at": "2026-12-14T15:04:00",

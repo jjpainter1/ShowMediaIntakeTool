@@ -169,7 +169,7 @@ def test_help_and_version() -> None:
     assert "6" in text
     version_cap = _Capture()
     assert version_cap.run(["--version"]) == 0
-    assert "2.2.1" in version_cap.out.getvalue()
+    assert "2.2.2" in version_cap.out.getvalue()
     print("PASS  --help and --version print")
 
 

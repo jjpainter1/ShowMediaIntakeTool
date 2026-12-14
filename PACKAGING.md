@@ -53,7 +53,7 @@ ShowMediaIntakeTool-v2.1.1-win64/
 
 ```json
 {
-  "app_version": "2.1.1",
+  "app_version": "2.2.2",
   "python_min": "3.10",
   "python_recommended": "3.12.8",
   "python_installer_url": "https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe",
@@ -136,7 +136,7 @@ Contents (plain text):
 
 ```
 setup_version=1
-app_version=2.1.1
+app_version=2.2.2
 completed_utc=2026-06-18T12:00:00Z
 ```
 

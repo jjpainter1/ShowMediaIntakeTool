@@ -83,6 +83,6 @@ LICENSE AND THIRD-PARTY SOFTWARE
 
 SUPPORT
   https://github.com/prestigeav/ShowMediaIntakeTool
-  Version: 2.2.1
+  Version: 2.2.2
 
 ================================================================================

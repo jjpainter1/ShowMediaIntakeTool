@@ -7,6 +7,14 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 ### Command line
 
 - The plan is one row per file, sized to the terminal and never narrower than 80 columns. An image sequence stays one row and keeps its frame count when the name is shortened. Extra reasons show as `(+2 more)` until you pass `--verbose`. `--json` stderr is the one-line summary plus warnings; the log path is only in the JSON, and it is the file that run wrote. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence. `scripts\run-tests.ps1` accepts `-Python` or `SMIT_PYTHON` when the checkout has no `.venv` of its own.
+- A file that is still being written is a "Still writing" row in that table. The summary line counts those files, and `--json` adds `results.waiting`. That is not a failed copy. Exit codes stay 0–6, and `--dry-run` still exits 0.
+
+### Added
+
+- Codec checks use ffprobe's codec name and profile, with the container tag only as a fallback. HAP, HAP Alpha, HAP Q, HAP Q Alpha, HAP 7, DXV, NotchLC, ProRes profiles, H.264, and H.265 are recognized, including inside MKV and AVI. Existing codec ids in a show config still match.
+- The intake plan shows the codec, resolution, frame rate, bit depth, and an alpha badge. A file whose timing looks variable gets a VFR warning.
+- Pixel format, bit depth, and alpha are reported as information. They do not change where a file is copied. A future config setting could require or reject alpha.
+- A file that is still growing, or a partial download name (`.tmp`, `.part`, `.crdownload`, `~$`, `.dropbox.cache`), is not copied. The operator is asked to run intake again when the transfer finishes. That is not a failed copy, and the command-line exit codes are unchanged.
 
 ## 2.2.2 - 2026-12-14
 

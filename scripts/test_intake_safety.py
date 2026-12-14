@@ -669,6 +669,29 @@ def test_second_execute_while_locked_raises_busy() -> None:
     print("PASS  a second execute while locked is rejected")
 
 
+def test_busy_message_reads_note_beside_the_lock_byte() -> None:
+    """The Windows lock must not cover the JSON note, or the second process
+    cannot read who started the copy and falls back to the generic sentence.
+    """
+    from modules.intake_lock import LOCK_REGION_OFFSET, _busy_message
+
+    assert LOCK_REGION_OFFSET >= 4096
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / ".intake.lock"
+        note = json.dumps(
+            {"who": "GUI", "started_at": "2026-12-14T15:04:00", "pid": 99}
+        ).encode("utf-8")
+        buf = bytearray(LOCK_REGION_OFFSET + 1)
+        buf[: len(note)] = note
+        buf[LOCK_REGION_OFFSET] = 1
+        path.write_bytes(buf)
+        message = _busy_message(path)
+        assert "GUI" in message
+        assert "3:04 PM" in message
+        assert "already running" in message
+    print("PASS  the busy message can be read beside the lock byte")
+
+
 def test_lock_released_after_exception() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         show, _config = _write_show(Path(tmp))
@@ -975,6 +998,7 @@ def main() -> int:
         test_scan_store_expiry_and_unknown_id,
         test_write_intake_log_survives_unrelated_destination,
         test_second_execute_while_locked_raises_busy,
+        test_busy_message_reads_note_beside_the_lock_byte,
         test_lock_released_after_exception,
         test_tmp_cleanup_scope,
         test_concurrent_copies_to_same_destination,

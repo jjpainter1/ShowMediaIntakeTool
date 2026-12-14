@@ -18,6 +18,12 @@ class IntakeBusyError(Exception):
     """Another intake is already copying into this show."""
 
 
+# The JSON note stays at the start of the file. Windows locks are mandatory
+# for the byte range they cover, so the lock lives past the note. A second
+# process can then read who started the copy. 4096 is far past any note we write.
+LOCK_REGION_OFFSET = 4096
+
+
 def _lock_path(show_root: Path) -> Path:
     return show_root / "Media" / "_LOGS" / ".intake.lock"
 
@@ -31,14 +37,25 @@ def _format_when(raw: str) -> str:
     return clock
 
 
-def _busy_message(path: Path) -> str:
-    info: dict = {}
+def _read_lock_info(path: Path) -> dict:
+    """Read the note at the start of the lock file, not the locked byte."""
     try:
-        info = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeError):
-        info = {}
-    if not isinstance(info, dict):
-        info = {}
+        with path.open("rb") as handle:
+            blob = handle.read(LOCK_REGION_OFFSET)
+    except OSError:
+        return {}
+    text = blob.split(b"\0", 1)[0].decode("utf-8", errors="replace").strip()
+    if not text:
+        return {}
+    try:
+        value, _end = json.JSONDecoder().raw_decode(text)
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _busy_message(path: Path) -> str:
+    info = _read_lock_info(path)
     who = str(info.get("who") or "").strip()
     started = _format_when(str(info.get("started_at") or ""))
     if who and started:
@@ -57,15 +74,31 @@ def _busy_message(path: Path) -> str:
     )
 
 
+def _ensure_lock_byte(handle) -> None:
+    """Make sure the lock byte exists without touching the note in front of it."""
+    handle.seek(0, os.SEEK_END)
+    if handle.tell() <= LOCK_REGION_OFFSET:
+        handle.seek(LOCK_REGION_OFFSET)
+        handle.write(b"\0")
+        handle.flush()
+
+
+def _write_lock_note(handle, payload: dict) -> None:
+    blob = json.dumps(payload).encode("utf-8")
+    if len(blob) >= LOCK_REGION_OFFSET:
+        raise RuntimeError("Intake lock note does not fit in front of the lock byte")
+    handle.seek(0)
+    handle.write(blob)
+    handle.write(b"\n")
+    handle.flush()
+
+
 def _try_lock(handle) -> None:
     if os.name == "nt":
         import msvcrt
 
-        handle.seek(0)
-        if handle.read(1) == b"":
-            handle.write(b"\n")
-            handle.flush()
-        handle.seek(0)
+        _ensure_lock_byte(handle)
+        handle.seek(LOCK_REGION_OFFSET)
         msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         return
     import fcntl
@@ -78,7 +111,7 @@ def _unlock(handle) -> None:
         import msvcrt
 
         try:
-            handle.seek(0)
+            handle.seek(LOCK_REGION_OFFSET)
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
         except OSError:
             pass
@@ -107,10 +140,7 @@ def show_intake_lock(show_root: Path, who: str = "GUI") -> Iterator[None]:
             "started_at": datetime.now().isoformat(timespec="seconds"),
             "who": who,
         }
-        handle.seek(0)
-        handle.truncate()
-        handle.write(json.dumps(payload).encode("utf-8"))
-        handle.flush()
+        _write_lock_note(handle, payload)
         yield
     finally:
         _unlock(handle)

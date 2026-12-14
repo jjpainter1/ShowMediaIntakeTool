@@ -854,6 +854,7 @@ def execute_plan(
     *,
     progress: ExecuteProgressCallback | None = None,
     who: str = "GUI",
+    announce: bool = True,
 ) -> ExecutionResult:
     """Execute the file plan: copy, skip, or route to review. Returns a summary.
 
@@ -871,6 +872,7 @@ def execute_plan(
             show_root,
             preflight_failures,
             progress=progress,
+            announce=announce,
         )
 
 
@@ -912,6 +914,21 @@ def append_to_delivery_log(
         f.write(line)
 
 
+def _new_intake_log_path(show_root: Path) -> Path:
+    """Pick a log name that does not already exist."""
+    logs = show_root / "Media" / "_LOGS"
+    logs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = logs / f"intake_{stamp}.txt"
+    if not candidate.exists():
+        return candidate
+    for number in range(2, 1000):
+        alt = logs / f"intake_{stamp}_{number}.txt"
+        if not alt.exists():
+            return alt
+    raise RuntimeError("Could not find a free name for the intake log")
+
+
 def write_intake_log(
     show_root: Path,
     plans: list[FilePlan],
@@ -921,10 +938,12 @@ def write_intake_log(
     config: ShowConfig,
     proceeded: bool,
 ) -> Path:
-    """Write a full intake transcript to Media/_LOGS/intake_YYYYMMDD_HHMMSS.txt."""
-    ts_file = datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_path = show_root / "Media" / "_LOGS" / f"intake_{ts_file}.txt"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
+    """Write a full intake transcript to Media/_LOGS/intake_YYYYMMDD_HHMMSS.txt.
+
+    The returned path is the file this call wrote. A second call in the same
+    second gets a new name instead of replacing the earlier log.
+    """
+    log_path = _new_intake_log_path(show_root)
 
     lines: list[str] = []
     ts_human = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1590,6 +1609,7 @@ def _copy_planned_items(
     preflight_failures: dict[int, str],
     *,
     progress: ExecuteProgressCallback | None,
+    announce: bool = True,
 ) -> ExecutionResult:
     del show_root
     result = ExecutionResult()
@@ -1668,7 +1688,8 @@ def _copy_planned_items(
                     )
                 )
 
-            print(f"  Copying {item.source.name}...", end=" ", flush=True)
+            if announce:
+                print(f"  Copying {item.source.name}...", end=" ", flush=True)
             outcome = atomic_copy(item.source, item.destination, progress=_on_bytes)
             if not outcome:
                 reason = outcome.reason or "The copy did not finish. Details are in the log."
@@ -1689,7 +1710,11 @@ def _copy_planned_items(
                         job_bytes_total=job_bytes_total,
                     )
                 )
-                print(f"{Fore.RED}FAILED{Style.RESET_ALL} — {reason}")
+                failed = f"{Fore.RED}FAILED{Style.RESET_ALL} — {reason}"
+                if announce:
+                    print(failed)
+                else:
+                    print(f"  {item.source.name} ... {failed}")
                 continue
 
             files_done += 1
@@ -1713,7 +1738,8 @@ def _copy_planned_items(
                     job_bytes_total=job_bytes_total,
                 )
             )
-            print(f"{Fore.GREEN}done{Style.RESET_ALL}")
+            if announce:
+                print(f"{Fore.GREEN}done{Style.RESET_ALL}")
 
     return result
 

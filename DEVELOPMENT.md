@@ -92,6 +92,9 @@ scripts\npm-dev.cmd
 
 ```powershell
 .\scripts\run-tests.ps1
+# A git worktree with no .venv of its own:
+.\scripts\run-tests.ps1 -Python D:\Dev\ShowMediaIntakeTool\.venv\Scripts\python.exe
+# or: $env:SMIT_PYTHON = that path, then run the script with no arguments
 ```
 
 Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, `scripts\test_intake_safety.py`, and `scripts\test_runtime_discovery.py`. Frontend checks: `npm test` in `frontend` (vitest).
@@ -173,7 +176,7 @@ No arguments opens the same menu as before:
 python cli_intake.py
 ```
 
-A command line can drive one intake without a keyboard or a folder dialog. It uses the same scan and copy code as the menu. It does not update the recent-shows list, and it does not open an editor or ask a question. Human sentences go to the console. With `--json`, those sentences go to stderr and stdout is one JSON object.
+A command line can drive one intake without a keyboard or a folder dialog. It uses the same scan and copy code as the menu. It does not update the recent-shows list, and it does not open an editor or ask a question. Human sentences go to the console. The plan is one row per file, sized to the terminal (never narrower than 80 columns). A long name keeps its start and its frame count, and ends with an ellipsis. Extra reasons show as `(+2 more)` on that row, with one footer line telling you to pass `--verbose` for the rest. With `--json`, stdout is one JSON object and stderr is the one-line summary plus warnings, unless `--verbose` is also set. The log path is only the `log_path` field, and it is the file this run wrote. `--verbose` prints every per-file reason. A dry run, and a run that exits 5 because `--yes` was left off, do not write a file under `Media\_LOGS`. A real copy still does.
 
 From a checkout at `D:\Dev\ShowMediaIntakeTool`:
 
@@ -200,7 +203,7 @@ cd D:\Dev\ShowMediaIntakeTool
   --yes --json --fail-on-review
 ```
 
-`--dry-run` prints the plan and copies nothing. Without `--yes` (and without `--dry-run`) the plan is printed and the process exits 5 so a script cannot copy by accident.
+`--dry-run` prints the plan and copies nothing. Without `--yes` (and without `--dry-run`) the plan is printed and the process exits 5 so a script cannot copy by accident. Neither of those runs writes an intake log.
 
 Exit codes:
 

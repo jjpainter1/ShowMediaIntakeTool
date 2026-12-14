@@ -224,7 +224,7 @@ def _parse_configurable(filename: str, config: ShowConfig) -> ParseResult:
     if requires_screen and not screen_val:
         for part in parts:
             if _PREFIX_LOOSE_RE.match(part):
-                loose_problems = [f"'{part}' is not a valid screen token — "] + _diagnose_prefix(part)
+                loose_problems = [f"'{part}' is not a valid screen token."] + _diagnose_prefix(part)
                 loose_problems += _problems_for_token_values(found, parts, used_indices, config)
                 return PartialMatch(screen_prefix=part, original=filename, problems=loose_problems)
         return NoMatch(original=filename, problems=["No recognisable screen token in filename"])
@@ -525,7 +525,7 @@ def _parse_legacy(filename: str) -> ParseResult:
         return PartialMatch(screen_prefix=token, original=filename, problems=problems)
 
     if _PREFIX_LOOSE_RE.match(token):
-        problems = [f"'{token}' is not a valid prefix — "] + _diagnose_prefix(token)
+        problems = [f"'{token}' is not a valid prefix."] + _diagnose_prefix(token)
         problems += _diagnose_legacy(parts, token)
         return PartialMatch(screen_prefix=token, original=filename, problems=problems)
 

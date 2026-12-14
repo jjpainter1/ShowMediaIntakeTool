@@ -32,7 +32,6 @@ from modules.recent_shows import add_or_update, display_menu_and_get_selection, 
 from modules.setup import ensure_media_structure, load_config_with_retry, setup_new_show
 from modules.spec_generator import generate_spec
 
-VERSION    = "2.0"
 _SEP_WIDTH = 70
 
 
@@ -41,7 +40,7 @@ _SEP_WIDTH = 70
 # ---------------------------------------------------------------------------
 
 def _app_version() -> str:
-    """Version from version.json. The interactive header is unchanged."""
+    """Version string from version.json, for --version and the menu banner."""
     import json
 
     path = Path(__file__).resolve().parent / "version.json"
@@ -77,6 +76,10 @@ def main(argv: list[str] | None = None) -> int:
         print_blank()
         print_info("Interrupted.")
         sys.exit(0)
+    except EOFError:
+        print_blank()
+        print_info("Input ended. Exiting.")
+        return 0
     except Exception:
         print_blank()
         print_error("An unexpected error occurred:")
@@ -126,7 +129,7 @@ def _run_launch_menu() -> Path | None:
     """Show the recent-shows launch menu. Returns chosen show path, or None if cancelled."""
     recent = load_recent_shows()
     print_blank()
-    print_header(f"SHOW MEDIA INTAKE TOOL  v{VERSION}  By JJ Painter")
+    print_header(f"SHOW MEDIA INTAKE TOOL  v{_app_version()}  By JJ Painter")
 
     selected = display_menu_and_get_selection(recent)  # raises SystemExit on Q
 

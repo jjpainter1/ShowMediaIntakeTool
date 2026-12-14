@@ -194,10 +194,14 @@ def _delivery_timestamp(segment: str) -> datetime | None:
 
 def _intake_log_timestamp(path: Path) -> datetime | None:
     stem = path.stem
-    if not stem.startswith("intake_"):
+    prefix = "intake_"
+    if not stem.startswith(prefix):
+        return None
+    pieces = stem[len(prefix):].split("_")
+    if len(pieces) < 2:
         return None
     try:
-        return datetime.strptime(stem[7:], "%Y%m%d_%H%M%S")
+        return datetime.strptime(f"{pieces[0]}_{pieces[1]}", "%Y%m%d_%H%M%S")
     except ValueError:
         return None
 

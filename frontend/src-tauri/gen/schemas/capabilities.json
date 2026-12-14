@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default capabilities for Show Media Intake Tool","local":true,"windows":["main"],"permissions":["core:default","dialog:default","shell:allow-open"]}}
+{"default":{"identifier":"default","description":"Default capabilities for Show Media Intake Tool","local":true,"windows":["main"],"permissions":["core:default","dialog:default","shell:allow-open","allow-get-backend-config","allow-open-log-folder"]}}

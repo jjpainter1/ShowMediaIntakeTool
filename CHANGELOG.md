@@ -8,6 +8,13 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 - The plan is one row per file, sized to the terminal and never narrower than 80 columns. An image sequence stays one row and keeps its frame count when the name is shortened. Extra reasons show as `(+2 more)` until you pass `--verbose`. `--json` stderr is the one-line summary plus warnings; the log path is only in the JSON, and it is the file that run wrote. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence. `scripts\run-tests.ps1` accepts `-Python` or `SMIT_PYTHON` when the checkout has no `.venv` of its own.
 
+### Fixed
+
+- The delivery spec states each screen's frame rate and color when screens differ. It no longer tells vendors to check a Notes column that only said "[Optional Notes]".
+- Sample rates print as 44.1 kHz, 48 kHz, and 96 kHz. Bit depth is included only when `expected_specs.audio_bit_depth` is set.
+- Common color-space names such as bt2020nc print as Rec. 2020 (NCL). An unknown name is left as written.
+- Show Date is the show's date, and the delivery folder name uses that date. Delivery Target stays blank for the operator to fill in. The codec cell no longer keeps the template's "Additional Info goes here" placeholder.
+
 ## 2.2.2 - 2026-12-14
 
 A copy no longer replaces a file that is already in the show, the app finds its own backend without stopping another program on port 18080, and one intake can be run from the command line without the menu.

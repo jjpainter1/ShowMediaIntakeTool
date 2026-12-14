@@ -173,7 +173,7 @@ No arguments opens the same menu as before:
 python cli_intake.py
 ```
 
-A command line can drive one intake without a keyboard or a folder dialog. It uses the same scan and copy code as the menu. It does not update the recent-shows list, and it does not open an editor or ask a question. Human sentences go to the console. With `--json`, those sentences go to stderr and stdout is one JSON object.
+A command line can drive one intake without a keyboard or a folder dialog. It uses the same scan and copy code as the menu. It does not update the recent-shows list, and it does not open an editor or ask a question. Human sentences go to the console. The plan is a compact table, one row per file. With `--json`, stdout is one JSON object and stderr is the one-line summary plus warnings, unless `--verbose` is also set. `--verbose` prints every per-file reason. A dry run, and a run that exits 5 because `--yes` was left off, do not write a file under `Media\_LOGS`. A real copy still does.
 
 From a checkout at `D:\Dev\ShowMediaIntakeTool`:
 
@@ -200,7 +200,7 @@ cd D:\Dev\ShowMediaIntakeTool
   --yes --json --fail-on-review
 ```
 
-`--dry-run` prints the plan and copies nothing. Without `--yes` (and without `--dry-run`) the plan is printed and the process exits 5 so a script cannot copy by accident.
+`--dry-run` prints the plan and copies nothing. Without `--yes` (and without `--dry-run`) the plan is printed and the process exits 5 so a script cannot copy by accident. Neither of those runs writes an intake log.
 
 Exit codes:
 

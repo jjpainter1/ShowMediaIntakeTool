@@ -2,6 +2,12 @@
 
 All notable changes to Show Media Intake Tool v2 are documented here for GitHub releases and handoff notes.
 
+## Unreleased
+
+### Command line
+
+- The plan is a compact table, one row per file. An image sequence is one row with its frame count. `--json` leaves the plan off stderr unless `--verbose` is set. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence.
+
 ## 2.2.2 - 2026-12-14
 
 A copy no longer replaces a file that is already in the show, the app finds its own backend without stopping another program on port 18080, and one intake can be run from the command line without the menu.

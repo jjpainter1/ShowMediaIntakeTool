@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -126,6 +127,23 @@ def test_token_comparison() -> None:
     print("PASS  token comparison rejects a mismatch")
 
 
+def test_pid_alive_does_not_send_ctrl_c() -> None:
+    from backend.runtime import pid_alive
+
+    assert pid_alive(os.getpid())
+    assert not pid_alive(2**31 - 1)
+    if os.name == "nt":
+        from unittest.mock import patch
+
+        def refuse_kill(*_args, **_kwargs):
+            raise AssertionError("os.kill(pid, 0) sends Ctrl+C on Windows")
+
+        with patch("backend.runtime.os.kill", side_effect=refuse_kill):
+            assert pid_alive(os.getpid())
+            assert not pid_alive(2**31 - 1)
+    print("PASS  a live pid check does not send Ctrl+C")
+
+
 def _wait_for_runtime(local_app_data: Path, timeout: float = 20.0) -> dict:
     path = local_app_data / "ShowMediaIntakeTool" / "runtime.json"
     deadline = time.time() + timeout
@@ -160,28 +178,120 @@ def _http(port: int, path: str, token: str | None = None) -> tuple[int, dict | l
         return exc.code, parsed
 
 
+def _parent_pid(pid: int) -> int | None:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESS_BASIC_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("Reserved1", ctypes.c_void_p),
+                ("PebBaseAddress", ctypes.c_void_p),
+                ("Reserved2", ctypes.c_void_p * 2),
+                ("UniqueProcessId", ctypes.c_void_p),
+                ("InheritedFromUniqueProcessId", ctypes.c_void_p),
+            ]
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll")
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        ntdll.NtQueryInformationProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong),
+        ]
+        ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return None
+        try:
+            info = PROCESS_BASIC_INFORMATION()
+            retlen = ctypes.c_ulong()
+            status = ntdll.NtQueryInformationProcess(
+                handle, 0, ctypes.byref(info), ctypes.sizeof(info), ctypes.byref(retlen)
+            )
+        finally:
+            kernel.CloseHandle(handle)
+        if status != 0 or not info.InheritedFromUniqueProcessId:
+            return None
+        return int(info.InheritedFromUniqueProcessId)
+    try:
+        text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if line.startswith("PPid:"):
+            return int(line.split()[1])
+    return None
+
+
+def _pid_is_launcher_or_child(launcher_pid: int, recorded_pid: int) -> bool:
+    """A venv python.exe is a launcher. runtime.json records the interpreter."""
+    current: int | None = recorded_pid
+    seen: set[int] = set()
+    while current and current not in seen:
+        if current == launcher_pid:
+            return True
+        seen.add(current)
+        current = _parent_pid(current)
+    return False
+
+
 def _start_serve(local_app_data: Path, port: int) -> subprocess.Popen:
     env = os.environ.copy()
     env["LOCALAPPDATA"] = str(local_app_data)
     env["SMIT_PORT"] = str(port)
     env["PYTHONPATH"] = str(ROOT)
+    kwargs: dict = {}
+    if os.name == "nt":
+        # Own console group, so a Ctrl+C or Ctrl+Break aimed at the backend
+        # does not land on this test.
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     return subprocess.Popen(
         [sys.executable, "-m", "backend.serve"],
         cwd=str(ROOT),
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        **kwargs,
     )
 
 
-def _stop(proc: subprocess.Popen) -> str:
+def _stop(proc: subprocess.Popen, recorded_pid: int | None = None) -> str:
     if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+        if os.name == "nt":
+            try:
+                os.kill(proc.pid, signal.CTRL_BREAK_EVENT)
+            except OSError:
+                proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    if os.name == "nt" and recorded_pid and recorded_pid != proc.pid:
+        # The launcher can exit and leave the interpreter running.
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(recorded_pid)],
+            capture_output=True,
+            check=False,
+        )
     err = ""
     if proc.stderr is not None:
         err = proc.stderr.read().decode("utf-8", errors="replace")
@@ -200,11 +310,13 @@ def test_serve_auth_and_single_instance() -> None:
         local = Path(tmp)
         port = _free_port()
         proc = _start_serve(local, port)
+        recorded_pid: int | None = None
         try:
             info = _wait_for_runtime(local)
             assert info["app"] == APP_ID
             assert info["port"] == port
-            assert info["pid"] == proc.pid
+            recorded_pid = int(info["pid"])
+            assert _pid_is_launcher_or_child(proc.pid, recorded_pid), (proc.pid, recorded_pid)
             assert info["token"]
 
             status, health = _http(port, "/api/health")
@@ -254,7 +366,7 @@ def test_serve_auth_and_single_instance() -> None:
                 raise AssertionError("second backend did not exit") from None
             assert code == 3, _stop(other) if other.poll() is None else other.stderr
         finally:
-            detail = _stop(proc)
+            detail = _stop(proc, recorded_pid)
             if proc.returncode not in (0, -15, 15, None) and proc.returncode not in (0, -15):
                 # terminate yields SIGTERM; that is a clean stop for the test.
                 pass
@@ -271,6 +383,7 @@ def main() -> int:
         test_choose_listen_socket_avoids_a_busy_port,
         test_classify_listener,
         test_token_comparison,
+        test_pid_alive_does_not_send_ctrl_c,
         test_serve_auth_and_single_instance,
     ]
     failures = 0

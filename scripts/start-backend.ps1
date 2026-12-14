@@ -55,16 +55,21 @@ if ($useDev) {
         -WorkingDirectory $InstallRoot `
         -PassThru `
         -NoNewWindow
-    Set-Content -LiteralPath $pidFile -Value $proc.Id -Encoding ascii
+    $serverPid = Resolve-InterpreterPid -LauncherPid $proc.Id
+    Set-Content -LiteralPath $pidFile -Value $serverPid -Encoding ascii
     try {
-        Wait-Process -Id $proc.Id
+        Wait-Process -Id $serverPid
     } finally {
+        $still = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
+        if ($still) {
+            taskkill /F /T /PID $serverPid 2>$null | Out-Null
+        }
         if (-not $proc.HasExited) {
             taskkill /F /T /PID $proc.Id 2>$null | Out-Null
         }
         if (Test-Path $pidFile) {
             $recorded = (Get-Content -LiteralPath $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
-            if ("$recorded" -eq "$($proc.Id)") {
+            if ("$recorded" -eq "$serverPid") {
                 Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
             }
         }

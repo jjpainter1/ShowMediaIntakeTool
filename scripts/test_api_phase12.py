@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -78,14 +79,35 @@ def _request(port: int, path: str, token: str | None, method: str = "GET", body:
         return exc.code, parsed
 
 
-def _stop(proc: subprocess.Popen) -> None:
+def _stop(proc: subprocess.Popen, recorded_pid: int | None = None) -> None:
     if proc.poll() is None:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+        if os.name == "nt":
+            try:
+                os.kill(proc.pid, signal.CTRL_BREAK_EVENT)
+            except OSError:
+                proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    if os.name == "nt" and recorded_pid and recorded_pid != proc.pid:
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(recorded_pid)],
+            capture_output=True,
+            check=False,
+        )
     if proc.stderr is not None:
         proc.stderr.read()
     if proc.stdout is not None:
@@ -100,17 +122,23 @@ def test_current_api_on_a_private_port() -> None:
         env["LOCALAPPDATA"] = str(local)
         env["SMIT_PORT"] = str(port)
         env["PYTHONPATH"] = str(ROOT)
+        kwargs: dict = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
         proc = subprocess.Popen(
             [sys.executable, "-m", "backend.serve"],
             cwd=str(ROOT),
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            **kwargs,
         )
         parent = None
         v1_root = None
+        recorded_pid: int | None = None
         try:
             info = _wait_for_runtime(local)
+            recorded_pid = int(info["pid"])
             assert info["port"] == port
             assert port != 18080
             token = info["token"]
@@ -192,7 +220,7 @@ def test_current_api_on_a_private_port() -> None:
             )
             assert status == 200 and Path(mig["backup_path"]).exists(), mig
         finally:
-            _stop(proc)
+            _stop(proc, recorded_pid)
             if parent is not None:
                 shutil.rmtree(parent, ignore_errors=True)
             if v1_root is not None:

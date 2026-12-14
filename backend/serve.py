@@ -127,6 +127,7 @@ def main() -> int:
         "app": APP_ID,
         "app_version": instance.app_version,
         "instance_id": instance.instance_id,
+        # This process, not the venv launcher that may have spawned it.
         "pid": os.getpid(),
         "started_at": datetime.datetime.now().isoformat(timespec="seconds"),
         "port": port,

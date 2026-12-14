@@ -436,6 +436,38 @@ function Wait-BackendHealth {
     return $null
 }
 
+function Resolve-InterpreterPid {
+    param([int]$LauncherPid)
+    # .venv\Scripts\python.exe is a launcher. The interpreter it starts is a
+    # child, and that child is the process that calls os.getpid().
+    $deadline = (Get-Date).AddSeconds(3)
+    do {
+        $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $LauncherPid" -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '(?i)^python' })
+        if ($kids.Count -gt 0) {
+            return [int]$kids[0].ProcessId
+        }
+        if (-not (Get-Process -Id $LauncherPid -ErrorAction SilentlyContinue)) {
+            return $LauncherPid
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $LauncherPid
+}
+
+function Test-PidStartedNear {
+    param(
+        [System.Diagnostics.Process]$Process,
+        [datetime]$When
+    )
+    try {
+        $delta = [math]::Abs(($Process.StartTime - $When).TotalSeconds)
+    } catch {
+        return $true
+    }
+    return $delta -le 15
+}
+
 function Stop-OwnedBackend {
     param([switch]$Quiet)
 
@@ -484,8 +516,13 @@ function Stop-OwnedBackend {
             $procId = 0
             if ([int]::TryParse("$raw", [ref]$procId)) {
                 $devProc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-                if ($devProc -and $devProc.ProcessName -match '^python') {
-                    taskkill /F /T /PID $procId | Out-Null
+                if ($devProc -and $devProc.ProcessName -match '(?i)^python') {
+                    $written = (Get-Item -LiteralPath $pidFile -ErrorAction SilentlyContinue).LastWriteTime
+                    if ((-not $written) -or (Test-PidStartedNear -Process $devProc -When $written)) {
+                        taskkill /F /T /PID $procId | Out-Null
+                    } elseif (-not $Quiet) {
+                        Write-Host "Leaving process $procId alone."
+                    }
                 }
             }
             Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
@@ -497,7 +534,8 @@ function Stop-OwnedBackend {
 function Stop-BackendProcess {
     param([System.Diagnostics.Process]$BackendProcess)
     if ($BackendProcess -and -not $BackendProcess.HasExited) {
-        Stop-Process -Id $BackendProcess.Id -Force -ErrorAction SilentlyContinue
+        # /T stops the interpreter when $BackendProcess is only the venv launcher.
+        taskkill /F /T /PID $BackendProcess.Id 2>$null | Out-Null
     }
 }
 

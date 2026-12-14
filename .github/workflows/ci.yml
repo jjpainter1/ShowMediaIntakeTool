@@ -1,0 +1,165 @@
+# Continuous integration for the Windows desktop app.
+#
+# ci (windows-latest): Python 3.12 from requirements-lock.txt, ffprobe,
+# scripts/run-tests.ps1, frontend npm ci / test / build, cargo check.
+# npm run lint is reported and does not fail the job while the existing
+# lint errors are still open.
+#
+# security (ubuntu-latest): OSV-Scanner over the pinned lockfiles.
+# The scanner action is a Linux container, so this job cannot run on
+# windows-latest. Policy: print every finding. Patch and minor upgrades
+# that keep the build and tests green are applied in the repo. Remaining
+# findings are either unfixed or need a semver-incompatible upgrade, and
+# they do not fail the job. A scan that does not write a results file
+# still fails.
+
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-lock.txt
+
+      - name: Install Python dependencies from the lock
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Ensure ffprobe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bundled = Join-Path $PWD "tools\ffmpeg\bin\ffprobe.exe"
+          if (Test-Path $bundled) {
+            $bin = (Resolve-Path "tools\ffmpeg\bin").Path
+            Add-Content -Path $env:GITHUB_PATH -Value $bin
+            Write-Host "Using bundled ffprobe: $bundled"
+            & $bundled -version
+            exit 0
+          }
+
+          # Repo does not vendor the binary (tools/ffmpeg/bin/*.exe is gitignored).
+          # Pin Gyan's FFmpeg 8.1.1 essentials build, the version in version.json.
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-essentials_build.zip"
+          $expectedSha256 = "6F58CE889F59C311410F7D2B18895B33C03456463486F3B1EBC93D97A0F54541"
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg-8.1.1-essentials_build.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "ffmpeg-8.1.1"
+          Write-Host "Downloading pinned ffprobe from $url"
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
+          if ($actual -ne $expectedSha256) {
+            throw "FFmpeg zip SHA-256 mismatch. Expected $expectedSha256, got $actual"
+          }
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $probe = Get-ChildItem -Path $dest -Recurse -Filter ffprobe.exe | Select-Object -First 1
+          if (-not $probe) {
+            throw "ffprobe.exe was not in the pinned FFmpeg archive"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $probe.DirectoryName
+          & $probe.FullName -version
+
+      - name: Python tests
+        shell: pwsh
+        run: |
+          & .\scripts\run-tests.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # No .nvmrc and no package.json engines field. Use the current Node LTS.
+      # ESLint and Vite accept Node 22.13+ and Node 24+.
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend test and build
+        working-directory: frontend
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # 2026-12-10
+        with:
+          toolchain: stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: frontend/src-tauri
+
+      - name: Cargo check
+        working-directory: frontend/src-tauri
+        shell: pwsh
+        run: |
+          cargo check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Existing lint errors (the tree currently reports 10). Keep the step
+      # visible without failing CI until those are fixed.
+      - name: Frontend lint
+        continue-on-error: true
+        working-directory: frontend
+        shell: pwsh
+        run: npm run lint
+
+  security:
+    name: security
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Report findings in the log. Do not fail this step on vulnerabilities;
+      # the next step prints them and stays green. A crash that writes no
+      # JSON still fails that step.
+      - name: OSV-Scanner
+        id: osv
+        continue-on-error: true
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: |-
+            --format=json
+            --output=osv-results.json
+            --lockfile=requirements.txt:requirements-lock.txt
+            --lockfile=package-lock.json:frontend/package-lock.json
+            --lockfile=Cargo.lock:frontend/src-tauri/Cargo.lock
+
+      - name: Report OSV findings
+        run: python3 scripts/osv_report.py osv-results.json

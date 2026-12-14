@@ -1,5 +1,18 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
-python-docx>=1.0.0
-colorama>=0.4.6
-pydantic>=2.0.0
+# Direct dependencies for Show Media Intake Tool.
+# Versions are exact. Install and package from requirements-lock.txt, which
+# pins these packages and every transitive dependency for CPython 3.12.
+#
+# Regenerate the lock from a clean environment (universal markers, so the
+# Windows install skips Linux-only extras such as uvloop):
+#   uv pip compile requirements.txt -o requirements-lock.txt --python-version 3.12 --universal
+#
+# Known-good on the operator Windows install:
+#   fastapi 0.168.0, uvicorn 0.57.0 (with [standard]), python-docx 1.2.0,
+#   colorama 0.4.6, pydantic 2.14.4, starlette 1.10.0
+
+fastapi==0.168.0
+uvicorn[standard]==0.57.0
+python-docx==1.2.0
+colorama==0.4.6
+pydantic==2.14.4
+starlette==1.10.0

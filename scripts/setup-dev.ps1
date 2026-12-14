@@ -34,10 +34,16 @@ if (-not (Test-Path $venvPython)) {
     $venvPython = Join-Path $InstallRoot ".venv\Scripts\python.exe"
 }
 
-Write-Host "Installing Python dependencies into .venv ..."
+$lockFile = Join-Path $InstallRoot "requirements-lock.txt"
+if (-not (Test-Path $lockFile)) {
+    Write-Host "ERROR: requirements-lock.txt is missing."
+    exit 1
+}
+
+Write-Host "Installing pinned Python dependencies into .venv ..."
 & $venvPython -m pip install --upgrade pip
 if ($LASTEXITCODE -ne 0) { exit 1 }
-& $venvPython -m pip install -r (Join-Path $InstallRoot "requirements.txt")
+& $venvPython -m pip install -r $lockFile
 if ($LASTEXITCODE -ne 0) { exit 1 }
 
 if (-not (Test-DevRuntimeReady -InstallRoot $InstallRoot)) {
@@ -46,9 +52,11 @@ if (-not (Test-DevRuntimeReady -InstallRoot $InstallRoot)) {
 }
 
 Write-Host ""
-Write-Host "Development setup complete."
+Write-Host "Python packages installed from requirements-lock.txt."
+Write-Host "setup-dev.cmd runs npm ci in frontend\ next."
+Write-Host "If you ran this script on its own, run: npm ci --prefix frontend"
 Write-Host ""
-Write-Host "Next:"
+Write-Host "Then:"
 Write-Host "  Terminal 1: scripts\start-backend.ps1"
 Write-Host "  Terminal 2: cd frontend && npm run dev"
 Write-Host "  Browser:    http://localhost:1420"

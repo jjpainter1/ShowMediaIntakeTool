@@ -34,6 +34,7 @@ ShowMediaIntakeTool-v2.1.1-win64/
 ├── templates/
 ├── cli_intake.py                   # optional CLI shortcut
 ├── requirements.txt
+├── requirements-lock.txt           # fully pinned install set (setup uses this)
 ├── README-INSTALL.txt
 ├── LICENSE                         # project license (to be added)
 ├── THIRD-PARTY-NOTICES.txt         # bundled components (to be added)
@@ -197,6 +198,7 @@ Print:
 **Fail fast** if any missing:
 
 - `requirements.txt`
+- `requirements-lock.txt`
 - `backend\main.py`
 - `Show Media Intake Tool.exe`
 - `tools\ffmpeg\bin\ffprobe.exe`
@@ -284,7 +286,7 @@ Then:
 
 ```
 python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-lock.txt
 ```
 
 On pip failure → exit `1`, suggest checking internet connection.

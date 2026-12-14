@@ -1,4 +1,4 @@
-# Run manual dev test scripts (filename parser, intake routing).
+# Run the dev test scripts.
 param(
     [string]$Python = ""
 )
@@ -25,6 +25,14 @@ if (-not $Python) {
 
 $python = $Python
 
+# Tests must not read or write the developer profile. The app stores user
+# data under LOCALAPPDATA\ShowMediaIntakeTool. Individual scripts may point
+# LOCALAPPDATA at their own temp directory as well.
+$profileRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("smit-tests-" + [guid]::NewGuid().ToString("n"))
+$env:LOCALAPPDATA = Join-Path $profileRoot "Local"
+$env:APPDATA = Join-Path $profileRoot "Roaming"
+New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
+
 $tests = @(
     "scripts\test_filename_parser.py",
     "scripts\test_intake_routing.py",
@@ -35,7 +43,8 @@ $tests = @(
     "scripts\test_runtime_discovery.py",
     "scripts\test_api_phase12.py",
     "scripts\test_cli_noninteractive.py",
-    "scripts\test_media_validation.py"
+    "scripts\test_media_validation.py",
+    "scripts\test_pick_folder_api.py"
 )
 
 $failures = 0

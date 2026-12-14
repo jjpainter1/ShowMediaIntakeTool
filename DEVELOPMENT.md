@@ -1,5 +1,7 @@
 # Development Guide — Show Media Intake Tool v2
 
+[![CI](https://github.com/jjpainter1/ShowMediaIntakeTool/actions/workflows/ci.yml/badge.svg)](https://github.com/jjpainter1/ShowMediaIntakeTool/actions/workflows/ci.yml)
+
 This document is for **developers** modifying the tool from source. Operators installing the released zip should use [README.md](README.md) and [README-INSTALL.txt](README-INSTALL.txt) instead.
 
 **Stack:** Tauri + React (desktop shell) · FastAPI (local API) · Python `modules/` (business logic)
@@ -25,6 +27,8 @@ Implementation status: [PROGRESS.md](PROGRESS.md) · Full spec: [DESIGN-V2.md](D
 cd path\to\ShowMediaIntakeTool_v2
 scripts\setup-dev.cmd
 ```
+
+`setup-dev.cmd` creates `.venv` from `requirements-lock.txt`, then runs `npm ci` in `frontend` so the release build has vitest and the rest of the pinned frontend toolchain.
 
 **One command (backend + frontend in browser):**
 
@@ -58,7 +62,7 @@ Manual equivalent:
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-lock.txt
 $env:SMIT_AUTH = "off"
 python -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 18080
 ```
@@ -97,7 +101,7 @@ scripts\npm-dev.cmd
 # or: $env:SMIT_PYTHON = that path, then run the script with no arguments
 ```
 
-Runs `scripts\test_filename_parser.py`, `scripts\test_intake_routing.py`, `scripts\test_media_intake.py`, `scripts\test_config_resilience.py`, `scripts\test_intake_safety.py`, `scripts\test_spec_generator.py`, and `scripts\test_runtime_discovery.py`. Frontend checks: `npm test` in `frontend` (vitest).
+Runs the Python scripts registered in `scripts\run-tests.ps1` (filename parser, intake routing, media intake, config resilience, spec generator, intake safety, runtime discovery, API smoke, CLI, media validation, and folder picker API). The runner points `LOCALAPPDATA` at a temporary directory. The API smoke test starts its own backend on an ephemeral port and does not bind port **18080** or read the developer profile. Frontend checks: `npm test` in `frontend` (vitest).
 
 Delivery-spec wording is defined in [docs/specs/spec-sheet-accuracy.md](docs/specs/spec-sheet-accuracy.md). `scripts\test_spec_generator.py` builds sample documents and reads the cell text back.
 
@@ -236,6 +240,16 @@ python scripts/test_media_validation.py
 ```
 
 `scripts\run-tests.ps1` runs that file with the rest of the suite.
+
+---
+
+## Continuous integration
+
+GitHub Actions workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on pull requests and on pushes to `main`, on `windows-latest`.
+
+The **ci** job installs Python 3.12 from `requirements-lock.txt`, puts ffprobe on `PATH` (the copy under `tools\ffmpeg\bin` when the repo has one, otherwise the pinned FFmpeg 8.1.1 essentials build), runs `scripts\run-tests.ps1`, then in `frontend/` runs `npm ci`, `npm test`, and `npm run build`. It installs stable Rust and runs `cargo check` in `frontend\src-tauri`. `npm run lint` is reported but does not fail the job while the existing lint errors are still open.
+
+The **security** job runs [OSV-Scanner](https://google.github.io/osv-scanner/) against `requirements-lock.txt`, `frontend/package-lock.json`, and `frontend/src-tauri/Cargo.lock`. It prints every finding. Patch and minor upgrades that keep the build and tests green are applied in the repo. Findings that are still unfixed, or whose fix needs a semver-incompatible upgrade, are reported and do not fail the job. That job runs on `ubuntu-latest` because the scanner action is a Linux container.
 
 ---
 

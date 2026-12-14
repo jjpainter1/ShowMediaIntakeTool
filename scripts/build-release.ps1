@@ -101,6 +101,7 @@ Copy-Tree (Join-Path $RepoRoot "modules") (Join-Path $StageDir "modules")
 Copy-Tree (Join-Path $RepoRoot "templates") (Join-Path $StageDir "templates")
 Copy-Item (Join-Path $RepoRoot "cli_intake.py") -Destination $StageDir
 Copy-Item (Join-Path $RepoRoot "requirements.txt") -Destination $StageDir
+Copy-Item (Join-Path $RepoRoot "requirements-lock.txt") -Destination $StageDir
 Copy-Item (Join-Path $RepoRoot "version.json") -Destination $StageDir
 Copy-Item (Join-Path $RepoRoot "README-INSTALL.txt") -Destination $StageDir
 Copy-Item (Join-Path $RepoRoot "LICENSE") -Destination $StageDir

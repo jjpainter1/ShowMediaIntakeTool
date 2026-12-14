@@ -14,6 +14,7 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - Sample rates print as 44.1 kHz, 48 kHz, and 96 kHz. Bit depth is included only when `expected_specs.audio_bit_depth` is set.
 - Common color-space names such as bt2020nc print as Rec. 2020 (NCL). An unknown name is left as written.
 - Show Date is the show's date, and the delivery folder name uses that date. Delivery Target stays blank for the operator to fill in. The codec cell no longer keeps the template's "Additional Info goes here" placeholder.
+- A show with no screens does not get a delivery spec. The screen says to add at least one screen in Config. Screen numbering is "from the audience's view, left to right, starting with the screen furthest away", and the cloud-delivery line says "please".
 
 ## 2.2.2 - 2026-12-14
 

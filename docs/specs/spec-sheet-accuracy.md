@@ -67,8 +67,9 @@ These were wrong on the generated document and are fixed with the rules above:
 - The folder root uses the show date (`ShowName_20261214/`). It was left as `ShowName_YYYYMMDD/` after the project name was substituted.
 - The codec cell is only the codec list. The template's `(Additional Info goes here if needed)` is not left in.
 - The key-rules line reads "are not the same content".
+- Screen numbering reads "from the audience's view, left to right, starting with the screen furthest away". The cloud-delivery rule says "please organize by screen".
 - Example filenames still use the sample date `20260425` from the filename helper. That date is an example slug, not the show date.
 
 ## Failures
 
-`generate_spec` raises `SpecGenerationError`. The message is one plain sentence an operator can read. A missing show name, a missing screen list, or missing expected specs is refused before a document is written. Any other failure while building the document is logged with the traceback on the `smit` logger and re-raised as that same plain error. Callers do not see a traceback as the error text.
+`generate_spec` raises `SpecGenerationError`. The message is one plain sentence an operator can read. A missing show name or missing expected specs is refused before a document is written. A missing `screens` key and `screens: []` are the same case: no document is written, and the error is "Add at least one screen in Config before generating the delivery spec." `POST /api/spec/generate` returns that sentence as HTTP 400 `detail`. The spec screen shows `detail` for a 400, so the operator sees that sentence. Any other failure while building the document is logged with the traceback on the `smit` logger and re-raised as that same plain error. Callers do not see a traceback as the error text.

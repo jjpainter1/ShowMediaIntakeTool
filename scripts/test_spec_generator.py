@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import tempfile
 from pathlib import Path
 
 import docx
+from fastapi import HTTPException
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.routes.spec import GenerateSpecBody, generate_spec_endpoint
 from modules.config import ConfigInvalidError, _build_show_config, validate_config
 from modules.spec_generator import generate_spec
+
+_NO_SCREENS = "Add at least one screen in Config before generating the delivery spec."
 
 
 def _config(**overrides) -> dict:
@@ -350,6 +355,63 @@ def test_incomplete_config_is_plain_english() -> None:
     print("PASS  a bad config raises a plain-English error and logs the traceback")
 
 
+def test_missing_or_empty_screens_write_nothing() -> None:
+    missing = _config()
+    del missing["screens"]
+    empty = _config()
+    empty["screens"] = []
+    logger = logging.getLogger("smit")
+    handler = logging.NullHandler()
+    logger.addHandler(handler)
+    try:
+        _assert_no_screens_refused(missing)
+        _assert_no_screens_refused(empty)
+    finally:
+        logger.removeHandler(handler)
+    print("PASS  a missing or empty screen list is a 4xx and writes no document")
+
+
+def _assert_no_screens_refused(data: dict) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "show_config.json").write_text(
+            json.dumps(data),
+            encoding="utf-8",
+        )
+        try:
+            generate_spec_endpoint(GenerateSpecBody(path=str(root)))
+        except HTTPException as exc:
+            assert exc.status_code == 400, exc.status_code
+            assert exc.detail == _NO_SCREENS, exc.detail
+            assert "Traceback" not in str(exc.detail)
+        else:
+            raise AssertionError("a show with no screens should be refused")
+        assert list(root.glob("*.docx")) == []
+        config = _build_show_config(data)
+        try:
+            generate_spec(root, config)
+        except Exception as exc:
+            assert type(exc).__name__ == "SpecGenerationError"
+            assert str(exc) == _NO_SCREENS
+            assert getattr(exc, "status_code", None) == 400
+        else:
+            raise AssertionError("generate_spec should refuse a show with no screens")
+        assert list(root.glob("*.docx")) == []
+
+
+def test_numbering_and_cloud_lines_are_clear() -> None:
+    document = _generate(_config())
+    body = _body(document)
+    assert (
+        "Numbering: from the audience's view, left to right, "
+        "starting with the screen furthest away"
+    ) in body, body
+    assert "audience perspective, furthest away left to closest right" not in body
+    assert "please organize by screen" in body
+    assert "Please organize by screen" not in body
+    print("PASS  numbering and cloud-delivery lines are plain")
+
+
 def test_bad_bit_depth_is_plain_english() -> None:
     data = _config()
     data["expected_specs"]["audio_bit_depth"] = "high"
@@ -381,6 +443,8 @@ def main() -> int:
         test_missing_optional_keys_still_generates,
         test_flat_intake_still_formats_audio,
         test_incomplete_config_is_plain_english,
+        test_missing_or_empty_screens_write_nothing,
+        test_numbering_and_cloud_lines_are_clear,
         test_bad_bit_depth_is_plain_english,
     ]
     failures = 0

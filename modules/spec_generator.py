@@ -139,12 +139,16 @@ def generate_spec(show_root: Path, config: ShowConfig) -> Path:
 
 def _require_generatable_config(config: ShowConfig) -> None:
     """Refuse a config that cannot fill a spec, before any template work."""
+    screens = getattr(config, "screens", None)
+    if not isinstance(screens, list) or len(screens) == 0:
+        _LOGGER.error("Refusing to build a delivery spec; the show has no screens")
+        raise SpecGenerationError(
+            "Add at least one screen in Config before generating the delivery spec."
+        )
     problems: list[str] = []
     name = getattr(config, "show_name", None)
     if not isinstance(name, str) or not name.strip():
         problems.append("a show name")
-    if not isinstance(getattr(config, "screens", None), list):
-        problems.append("a screen list")
     specs = getattr(config, "expected_specs", None)
     if specs is None or not hasattr(specs, "framerate"):
         problems.append("expected specs")
@@ -228,6 +232,20 @@ def _apply_literal_replacements(doc: docx.Document, config: ShowConfig) -> None:
             _replace_in_paragraph(para, {"YYYYMMDD": date_compact})
         elif "are not same content" in text:
             _replace_in_paragraph(para, {"are not same content": "are not the same content"})
+        _replace_template_wording(para)
+
+
+def _replace_template_wording(para) -> None:
+    """Clear two awkward sentences that ship in the Word template."""
+    replacements = {
+        "audience perspective, furthest away left to closest right": (
+            "from the audience's view, left to right, starting with the screen furthest away"
+        ),
+        "Please organize by screen": "please organize by screen",
+    }
+    for old, new in replacements.items():
+        if old in para.text:
+            _replace_in_paragraph(para, {old: new})
 
 
 def _apply_supplemental_sections(doc: docx.Document, config: ShowConfig) -> None:

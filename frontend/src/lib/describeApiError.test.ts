@@ -25,6 +25,11 @@ describe('describeApiError', () => {
     assertPlain(describeApiError(new BackendAuthError()))
   })
 
+  it('shows a spec-generation sentence from a 400', () => {
+    const sentence = 'Add at least one screen in Config before generating the delivery spec.'
+    expect(describeApiError(new ApiError(sentence, 400))).toBe(sentence)
+  })
+
   it('keeps the copy-loss and expired-scan sentences', () => {
     const lost = describeApiError(
       new IntakeWebSocketError(

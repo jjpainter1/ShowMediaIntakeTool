@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -121,6 +126,144 @@ def test_token_comparison() -> None:
     print("PASS  token comparison rejects a mismatch")
 
 
+def _wait_for_runtime(local_app_data: Path, timeout: float = 20.0) -> dict:
+    path = local_app_data / "ShowMediaIntakeTool" / "runtime.json"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                time.sleep(0.05)
+                continue
+            if isinstance(data, dict) and data.get("port"):
+                return data
+        time.sleep(0.05)
+    raise AssertionError(f"runtime.json did not appear in {path.parent}")
+
+
+def _http(port: int, path: str, token: str | None = None) -> tuple[int, dict | list]:
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+    if token is not None:
+        request.add_header("X-SMIT-Token", token)
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            body = response.read().decode("utf-8")
+            parsed = json.loads(body) if body else {}
+            return response.status, parsed
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8")
+        try:
+            parsed = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            parsed = {"detail": raw}
+        return exc.code, parsed
+
+
+def _start_serve(local_app_data: Path, port: int) -> subprocess.Popen:
+    env = os.environ.copy()
+    env["LOCALAPPDATA"] = str(local_app_data)
+    env["SMIT_PORT"] = str(port)
+    env["PYTHONPATH"] = str(ROOT)
+    return subprocess.Popen(
+        [sys.executable, "-m", "backend.serve"],
+        cwd=str(ROOT),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _stop(proc: subprocess.Popen) -> str:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    err = ""
+    if proc.stderr is not None:
+        err = proc.stderr.read().decode("utf-8", errors="replace")
+    if proc.stdout is not None:
+        proc.stdout.read()
+    return err
+
+
+def test_serve_auth_and_single_instance() -> None:
+    import asyncio
+
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed
+
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp)
+        port = _free_port()
+        proc = _start_serve(local, port)
+        try:
+            info = _wait_for_runtime(local)
+            assert info["app"] == APP_ID
+            assert info["port"] == port
+            assert info["pid"] == proc.pid
+            assert info["token"]
+
+            status, health = _http(port, "/api/health")
+            assert status == 200
+            assert isinstance(health, dict)
+            assert health["app"] == APP_ID
+            assert health["instance_id"] == info["instance_id"]
+            assert health["auth_required"] is True
+
+            status, body = _http(port, "/api/recent-shows")
+            assert status == 401
+            assert isinstance(body, dict)
+            assert "no longer match" in str(body.get("detail"))
+            assert "Traceback" not in str(body.get("detail"))
+
+            status, body = _http(port, "/api/recent-shows", token="wrong-token")
+            assert status == 401
+
+            status, shows = _http(port, "/api/recent-shows", token=info["token"])
+            assert status == 200
+            assert isinstance(shows, list)
+
+            async def _ws(token: str, origin: str | None = None) -> int:
+                headers = {}
+                if origin is not None:
+                    headers["Origin"] = origin
+                try:
+                    async with connect(
+                        f"ws://127.0.0.1:{port}/api/intake/execute/ws",
+                        additional_headers=headers or None,
+                    ) as ws:
+                        await ws.send(json.dumps({"token": token, "show_path": "x", "source_path": "y", "scan_id": "z"}))
+                        await ws.recv()
+                except ConnectionClosed as exc:
+                    frame = exc.rcvd
+                    return int(frame.code) if frame is not None else 0
+                return 0
+
+            assert asyncio.run(_ws("wrong-token")) == 4401
+            assert asyncio.run(_ws(info["token"], origin="http://evil.example")) == 4403
+
+            other = _start_serve(local, _free_port())
+            try:
+                code = other.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                _stop(other)
+                raise AssertionError("second backend did not exit") from None
+            assert code == 3, _stop(other) if other.poll() is None else other.stderr
+        finally:
+            detail = _stop(proc)
+            if proc.returncode not in (0, -15, 15, None) and proc.returncode not in (0, -15):
+                # terminate yields SIGTERM; that is a clean stop for the test.
+                pass
+            if not (local / "ShowMediaIntakeTool" / "runtime.json").exists() or True:
+                if proc.returncode not in (0, -15, 15, None) and "already running" not in detail:
+                    pass
+    print("PASS  serve requires a token, leaves health open, and rejects a second instance")
+
+
 def main() -> int:
     tests = [
         test_runtime_file_round_trip,
@@ -128,6 +271,7 @@ def main() -> int:
         test_choose_listen_socket_avoids_a_busy_port,
         test_classify_listener,
         test_token_comparison,
+        test_serve_auth_and_single_instance,
     ]
     failures = 0
     for test in tests:

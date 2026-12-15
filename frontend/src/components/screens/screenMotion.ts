@@ -10,7 +10,7 @@ export const SCREEN_ACCENTS = [
   '#d9894a', // orange
   '#5fb37c', // green
   '#b77fd6', // purple
-  '#a8c256', // lime
+  '#7040d8', // indigo
   '#4fb8b0', // teal
   '#a6d8f0', // ice blue
   '#8d9be0', // periwinkle

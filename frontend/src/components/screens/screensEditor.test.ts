@@ -685,9 +685,9 @@ describe('card accent palette', () => {
   it('has no red, pink, or yellow accents', () => {
     for (const color of SCREEN_ACCENTS) {
       const { hue } = hueSat(color)
-      // red/pink: under 15 or over 320. yellow: 42 to 68.
+      // red/pink: under 15 or over 320. yellow through yellow-green: 42 to 95.
       expect(hue < 15 || hue > 320, color + ' looks red or pink').toBe(false)
-      expect(hue >= 42 && hue <= 68, color + ' looks yellow').toBe(false)
+      expect(hue >= 42 && hue <= 95, color + ' looks yellow or yellow-green').toBe(false)
     }
   })
 

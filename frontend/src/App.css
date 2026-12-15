@@ -19,6 +19,11 @@
   --badge-warn-fg: #e8d060;
   --badge-fail-bg: #3a2222;
   --badge-fail-fg: #f0a0a0;
+  /* Skipped intake rows: a near-black block, clearly darker than the table (#242424). */
+  --skip-block-bg: #0b0b0b;
+  --skip-block-fg: #b4bcc4;
+  --skip-block-info-fg: #86a9c6;
+  --skip-block-accent: #5f7387;
 }
 
 .app-root {
@@ -1407,15 +1412,49 @@ code {
   font-weight: 600;
 }
 
-/* A skipped row stays readable but clearly steps back from the files that will copy. */
-.intake-row-skip td {
-  opacity: 0.55;
-  background: rgba(120, 140, 160, 0.06);
+/* A skipped file (its main row and the INFO/WARN/FAIL rows under it) reads as one
+   near-black block, clearly darker than the normal rows. Text stays muted but legible.
+   The sub-rows carry no skip class, so they are matched as the rows right after it. */
+.intake-row-skip > td,
+.intake-row-skip + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td {
+  background: var(--skip-block-bg);
 }
 
-.intake-row-skip td:first-child {
-  opacity: 1;
-  box-shadow: inset 3px 0 0 #5f7387;
+.intake-row-skip > td {
+  color: var(--skip-block-fg);
+}
+
+.intake-row-skip + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td:first-child {
+  box-shadow: inset 3px 0 0 var(--skip-block-accent);
+}
+
+.intake-row-skip + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td,
+.intake-row-skip + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub + .intake-row-sub > td {
+  color: var(--skip-block-info-fg);
+}
+
+.intake-row-skip > td:first-child {
+  box-shadow: inset 3px 0 0 var(--skip-block-accent);
 }
 
 .intake-row-skip .intake-filename {
@@ -1514,12 +1553,20 @@ code {
   color: #9fb0bf;
 }
 
+.intake-results-skip .intake-results-body {
+  background: var(--skip-block-bg);
+}
+
 .intake-results-skip-list li {
   display: flex;
   align-items: center;
   gap: 0.6rem;
   flex-wrap: wrap;
-  color: #8a97a3;
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+  background: var(--skip-block-bg);
+  box-shadow: inset 3px 0 0 var(--skip-block-accent);
+  color: var(--skip-block-fg);
 }
 
 .intake-results-skip-list .intake-badge {

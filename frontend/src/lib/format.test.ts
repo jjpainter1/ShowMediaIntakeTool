@@ -8,4 +8,12 @@ describe('formatFileSize', () => {
     expect(formatFileSize(2 * 1024 * 1024)).toBe('2.0 MB')
     expect(formatFileSize(1536 * 1024 * 1024)).toBe('1.50 GB')
   })
+
+  it('never prints Infinity, NaN, or negative sizes', () => {
+    expect(formatFileSize(Infinity)).toBe('0 B')
+    expect(formatFileSize(-Infinity)).toBe('0 B')
+    expect(formatFileSize(NaN)).toBe('0 B')
+    expect(formatFileSize(-5)).toBe('0 B')
+    expect(formatFileSize(0)).toBe('0 B')
+  })
 })

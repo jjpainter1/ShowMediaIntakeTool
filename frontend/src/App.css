@@ -2720,6 +2720,8 @@ code {
   --screen-bg: #242424;
   /* Card fill: one small step from the panel (#242424) toward the page (#1a1a1a). */
   --screen-card-bg: #212121;
+  /* How much of the card's accent color tints its background. */
+  --screen-card-tint-opacity: 0.1;
   --screen-bg-raised: #2c2c2c;
   --screen-border: #3a3a3a;
   --screen-text: #dce4ee;
@@ -2815,7 +2817,9 @@ code {
   display: grid;
   gap: 0.75rem;
   padding: 0.85rem 0.9rem 0.95rem 1.15rem;
-  background: var(--screen-card-bg);
+  background-color: var(--screen-card-bg);
+  background-image: linear-gradient(var(--screen-card-tint), var(--screen-card-tint));
+  --screen-card-tint: rgb(from var(--card-accent) r g b / var(--screen-card-tint-opacity));
   border: 1px solid var(--screen-border);
   border-radius: 10px;
   overflow: hidden;
@@ -2848,11 +2852,11 @@ code {
 @keyframes screen-card-flash-a {
   0%,
   25% {
-    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
+    background-color: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
     box-shadow: 0 0 0 2px var(--card-accent);
   }
   100% {
-    background: var(--screen-card-bg);
+    background-color: var(--screen-card-bg);
     box-shadow: 0 0 0 0 transparent;
   }
 }
@@ -2860,11 +2864,11 @@ code {
 @keyframes screen-card-flash-b {
   0%,
   25% {
-    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
+    background-color: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
     box-shadow: 0 0 0 2px var(--card-accent);
   }
   100% {
-    background: var(--screen-card-bg);
+    background-color: var(--screen-card-bg);
     box-shadow: 0 0 0 0 transparent;
   }
 }

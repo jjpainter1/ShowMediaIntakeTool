@@ -23,6 +23,7 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - The Screens list no longer appears under Expected Specs or other tabs after saving.
 - Expected Specs: the custom frame rate box accepts 29.97 and 59.94. Frame rates outside 1 to 240 are refused with a plain sentence. Only the label text opens a dropdown, and the Framerate and Audio Sample Rate fields line up.
 - Screens: a Sort button next to Bulk add orders the list by Screen ID, ascending or descending (SCR2 before SCR10). Sorting counts as an unsaved change, like a drag. Cards have no order numbers; the preview shows the Screen ID, and the display name under it when there is one. The card background is a little closer to the panel behind it.
+- Screens: each card is tinted with its own accent color at 10%, so the bar, the card, and the preview border match. Card accents no longer use red, pink, or yellow, which the app uses for errors and notes.
 
 ### Command line
 

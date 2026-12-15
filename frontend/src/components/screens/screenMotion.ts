@@ -1,15 +1,19 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react'
 
-/** Muted accents that read on the dark theme without shouting. */
+/** Muted accents that read on the dark theme without shouting.
+
+No red, pink, or yellow: the app uses red for errors (duplicate ids) and yellow
+for notes, so a card accent must never look like either state.
+*/
 export const SCREEN_ACCENTS = [
-  '#4f9dde',
-  '#d9894a',
-  '#5fb37c',
-  '#b77fd6',
-  '#d4b948',
-  '#4fb8b0',
-  '#d66f8a',
-  '#8d9be0',
+  '#4f9dde', // blue
+  '#d9894a', // orange
+  '#5fb37c', // green
+  '#b77fd6', // purple
+  '#a8c256', // lime
+  '#4fb8b0', // teal
+  '#a6d8f0', // ice blue
+  '#8d9be0', // periwinkle
 ] as const
 
 /** A stable accent per screen. It follows the screen when it moves. */

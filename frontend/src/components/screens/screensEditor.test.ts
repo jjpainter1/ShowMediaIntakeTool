@@ -661,3 +661,50 @@ describe('sort by screen id', () => {
     expect(isSortedById([], 'asc')).toBe(true)
   })
 })
+
+describe('card accent palette', () => {
+  // Hue in degrees and saturation, to keep accents away from error red and warning yellow.
+  function hueSat(hex: string): { hue: number; sat: number } {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    const max = Math.max(r, g, b)
+    const min = Math.min(r, g, b)
+    const d = max - min
+    let hue = 0
+    if (d !== 0) {
+      if (max === r) hue = ((g - b) / d) % 6
+      else if (max === g) hue = (b - r) / d + 2
+      else hue = (r - g) / d + 4
+      hue *= 60
+      if (hue < 0) hue += 360
+    }
+    const light = (max + min) / 2
+    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * light - 1))
+    return { hue, sat }
+  }
+
+  it('has no red, pink, or yellow accents', () => {
+    for (const color of SCREEN_ACCENTS) {
+      const { hue } = hueSat(color)
+      // red/pink: under 15 or over 320. yellow: 42 to 68.
+      expect(hue < 15 || hue > 320, color + ' looks red or pink').toBe(false)
+      expect(hue >= 42 && hue <= 68, color + ' looks yellow').toBe(false)
+    }
+  })
+
+  it('keeps every pair of accents apart', () => {
+    const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+    for (let i = 0; i < SCREEN_ACCENTS.length; i += 1) {
+      for (let j = i + 1; j < SCREEN_ACCENTS.length; j += 1) {
+        const a = rgb(SCREEN_ACCENTS[i])
+        const b = rgb(SCREEN_ACCENTS[j])
+        const dist = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+        expect(dist, SCREEN_ACCENTS[i] + ' vs ' + SCREEN_ACCENTS[j]).toBeGreaterThan(35)
+      }
+    }
+  })
+
+  it('tints the card with its own accent through a CSS token', () => {
+    expect(appCss).toContain('--screen-card-tint-opacity: 0.1;')
+    expect(appCss).toMatch(/--screen-card-tint: rgb\(from var\(--card-accent\) r g b \/ var\(--screen-card-tint-opacity\)\)/)
+  })
+})

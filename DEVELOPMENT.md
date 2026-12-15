@@ -101,7 +101,7 @@ scripts\npm-dev.cmd
 # or: $env:SMIT_PYTHON = that path, then run the script with no arguments
 ```
 
-Runs the Python scripts registered in `scripts\run-tests.ps1` (filename parser, intake routing, media intake, config resilience, spec generator, intake safety, runtime discovery, API smoke, CLI, media validation, and folder picker API). The runner points `LOCALAPPDATA` at a temporary directory. The API smoke test starts its own backend on an ephemeral port and does not bind port **18080** or read the developer profile. Frontend checks: `npm test` in `frontend` (vitest).
+Runs the Python scripts registered in `scripts\run-tests.ps1` (filename parser, intake routing, media intake, config resilience, spec generator, screen editor, intake safety, runtime discovery, API smoke, CLI, media validation, and folder picker API). The runner points `LOCALAPPDATA` at a temporary directory. The API smoke test starts its own backend on an ephemeral port and does not bind port **18080** or read the developer profile. Frontend checks: `npm test` in `frontend` (vitest).
 
 Delivery-spec wording is defined in [docs/specs/spec-sheet-accuracy.md](docs/specs/spec-sheet-accuracy.md). `scripts\test_spec_generator.py` builds sample documents and reads the cell text back.
 
@@ -130,6 +130,8 @@ npm run dev
 | GET | `/api/shows/dashboard?path=` | Dashboard snapshot |
 | GET | `/api/shows/config?path=` | Raw `show_config.json` |
 | PUT | `/api/shows/config` | Save config (`{ path, config }`) |
+| POST | `/api/shows/screens/next-token` | Next free screen id (`{ existing_ids, source_id }`) |
+| POST | `/api/shows/screens/preview-range` | Preview a screen id range; existing ids are skipped |
 | POST | `/api/shows/migrate?path=` | v1 → v2 migration with backup |
 | POST | `/api/shows/create` | Create folder + starter config |
 | POST | `/api/intake/scan` | Build intake plan (sync) |

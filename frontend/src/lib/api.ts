@@ -799,8 +799,55 @@ export type PresetData = {
   source: string
 }
 
+export type ScreenRangeRow = {
+  id: string
+  exists: boolean
+  skipped: boolean
+  reason: string
+}
+
+export type ScreenAspect = {
+  width: number
+  height: number
+  label: string
+}
+
+export type ScreenRangePreview = {
+  resolution: string
+  aspect: ScreenAspect | null
+  framerate: number | null
+  codecs: string[]
+  rows: ScreenRangeRow[]
+  create_count: number
+  skip_count: number
+}
+
 export function fetchShowConfig(path: string): Promise<ShowConfigData> {
   return apiRequest<ShowConfigData>(`/api/shows/config?path=${encodeURIComponent(path)}`)
+}
+
+export function suggestNextScreenToken(
+  existingIds: string[],
+  sourceId: string,
+): Promise<{ token: string }> {
+  return apiRequest('/api/shows/screens/next-token', {
+    method: 'POST',
+    body: JSON.stringify({ existing_ids: existingIds, source_id: sourceId }),
+  })
+}
+
+export function previewScreenRange(body: {
+  existing_ids: string[]
+  start: string
+  end: string
+  resolution: string
+  framerate: number | null
+  codecs: string[]
+}): Promise<ScreenRangePreview> {
+  return apiRequest('/api/shows/screens/preview-range', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 export function saveShowConfig(

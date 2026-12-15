@@ -22,6 +22,7 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - Screen problems such as a duplicate id show while you type. The backend checks the list with the same rules a save uses. The input gets a red outline, a summary sits above Save, and Save stays off until the problems are fixed.
 - The Screens list no longer appears under Expected Specs or other tabs after saving.
 - Expected Specs: the custom frame rate box accepts 29.97 and 59.94. Frame rates outside 1 to 240 are refused with a plain sentence. Only the label text opens a dropdown, and the Framerate and Audio Sample Rate fields line up.
+- Screens: a Sort button next to Bulk add orders the list by Screen ID, ascending or descending (SCR2 before SCR10). Sorting counts as an unsaved change, like a drag. Cards have no order numbers; the preview shows the Screen ID, and the display name under it when there is one. The card background is a little closer to the panel behind it.
 
 ### Command line
 

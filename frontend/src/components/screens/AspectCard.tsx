@@ -1,15 +1,28 @@
+import { useLayoutEffect, useRef } from 'react'
 import { fitScreenBox, parseDisplayResolution, reduceAspect } from './aspectRatio'
+import { fitPreviewLabel } from './previewLabel'
 
 type AspectCardProps = {
   resolution: string
   accent?: string
-  position?: number
+  screenId?: string
+  name?: string
 }
 
-export function AspectCard({ resolution, accent, position }: AspectCardProps) {
+export function AspectCard({ resolution, accent, screenId, name }: AspectCardProps) {
   const parsed = parseDisplayResolution(resolution)
   const aspect = parsed ? reduceAspect(parsed.width, parsed.height) : null
   const box = parsed ? fitScreenBox(parsed.width, parsed.height) : null
+  const idText = (screenId ?? '').trim()
+  const nameText = (name ?? '').trim()
+  const labelRef = useRef<HTMLDivElement>(null)
+  const boxWidth = box?.width ?? 0
+  const boxHeight = box?.height ?? 0
+  useLayoutEffect(() => {
+    if (labelRef.current) {
+      fitPreviewLabel(labelRef.current)
+    }
+  }, [boxWidth, boxHeight, idText, nameText])
 
   return (
     <div
@@ -30,7 +43,12 @@ export function AspectCard({ resolution, accent, position }: AspectCardProps) {
               ...(accent ? { borderColor: accent, boxShadow: `inset 0 0 0 1px ${accent}55` } : {}),
             }}
           >
-            {position !== undefined && <span className="aspect-card-number">{position}</span>}
+            {(idText || nameText) && (
+              <div className="aspect-card-label" ref={labelRef} aria-hidden="true">
+                {idText && <span className="aspect-card-label-id">{idText}</span>}
+                {nameText && <span className="aspect-card-label-name">{nameText}</span>}
+              </div>
+            )}
           </div>
         ) : (
           <div className="aspect-card-placeholder" />

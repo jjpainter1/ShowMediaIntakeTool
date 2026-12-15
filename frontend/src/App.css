@@ -2718,6 +2718,8 @@ code {
 
 .screens-editor {
   --screen-bg: #242424;
+  /* Card fill: one small step from the panel (#242424) toward the page (#1a1a1a). */
+  --screen-card-bg: #212121;
   --screen-bg-raised: #2c2c2c;
   --screen-border: #3a3a3a;
   --screen-text: #dce4ee;
@@ -2752,10 +2754,53 @@ code {
   gap: 0.75rem;
 }
 
+/* The lead text gives way so Add, Bulk add, and Sort stay on its right. */
+.screens-editor-header .config-screens-lead {
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+
 .screens-editor-actions {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.screens-sort {
+  position: relative;
+}
+
+.screens-sort-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  z-index: 5;
+  display: grid;
+  min-width: 12.5rem;
+  padding: 0.3rem;
+  background: #2b2b2b;
+  border: 1px solid var(--screen-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.screens-sort-menu button {
+  background: transparent;
+  color: var(--screen-text);
+  border: 0;
+  border-radius: 5px;
+  padding: 0.45rem 0.65rem;
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.screens-sort-menu button:hover,
+.screens-sort-menu button:focus-visible {
+  background: #3a3a3a;
 }
 
 .screens-editor .screen-list {
@@ -2770,7 +2815,7 @@ code {
   display: grid;
   gap: 0.75rem;
   padding: 0.85rem 0.9rem 0.95rem 1.15rem;
-  background: var(--screen-bg);
+  background: var(--screen-card-bg);
   border: 1px solid var(--screen-border);
   border-radius: 10px;
   overflow: hidden;
@@ -2790,21 +2835,6 @@ code {
   border-color: #6a3030;
 }
 
-.screen-card-position {
-  min-width: 1.7rem;
-  height: 1.7rem;
-  padding: 0 0.35rem;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--card-accent) 22%, transparent);
-  border: 1px solid color-mix(in srgb, var(--card-accent) 60%, transparent);
-  color: var(--screen-text);
-  font-size: 0.8rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 
 .screens-editor .screen-card.is-just-moved-a {
   animation: screen-card-flash-a 1.2s ease-out;
@@ -2818,11 +2848,11 @@ code {
 @keyframes screen-card-flash-a {
   0%,
   25% {
-    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-bg));
+    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
     box-shadow: 0 0 0 2px var(--card-accent);
   }
   100% {
-    background: var(--screen-bg);
+    background: var(--screen-card-bg);
     box-shadow: 0 0 0 0 transparent;
   }
 }
@@ -2830,11 +2860,11 @@ code {
 @keyframes screen-card-flash-b {
   0%,
   25% {
-    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-bg));
+    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
     box-shadow: 0 0 0 2px var(--card-accent);
   }
   100% {
-    background: var(--screen-bg);
+    background: var(--screen-card-bg);
     box-shadow: 0 0 0 0 transparent;
   }
 }
@@ -2985,14 +3015,39 @@ code {
   border: 1px solid var(--screen-panel-edge);
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  position: relative;
+  overflow: hidden;
 }
 
-.aspect-card-number {
-  color: rgba(255, 255, 255, 0.85);
-  font-size: 0.7rem;
-  font-weight: 600;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+/* Screen ID, with the display name under it, centered in the preview rectangle.
+   previewLabel.ts scales it down when it would not fit. */
+.aspect-card-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: none;
+  white-space: nowrap;
+  line-height: 1.1;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
   pointer-events: none;
+}
+
+.aspect-card-label-id {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.aspect-card-label-name {
+  font-size: 0.58rem;
+  opacity: 0.82;
 }
 
 .aspect-card-placeholder {

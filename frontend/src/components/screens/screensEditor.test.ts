@@ -16,6 +16,8 @@ import {
   summaryLines,
 } from './screenIssues'
 import { flipOffsets, screenAccent, SCREEN_ACCENTS } from './screenMotion'
+import { labelScale } from './previewLabel'
+import { compareScreenIds, isSortedById, sortScreensById } from './screenSort'
 import { AspectCard } from './AspectCard'
 import { PreviewList } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
@@ -414,10 +416,13 @@ function cardProps(overrides: Partial<Parameters<typeof ScreenCard>[0]> = {}) {
 }
 
 describe('screen card', () => {
-  it('shows its position and shares its accent with the preview', () => {
+  it('shows the screen id without order numbers and shares its accent with the preview', () => {
     const html = renderToStaticMarkup(createElement(ScreenCard, cardProps()))
-    expect(html).toContain('class="screen-card-position"')
-    expect(html).toMatch(/screen-card-position"[^>]*>2</)
+    expect(html).not.toContain('screen-card-position')
+    expect(html).not.toContain('aspect-card-number')
+    expect(html).toContain('<strong class="screen-card-title">SCR02</strong>')
+    expect(html).toContain('<span class="aspect-card-label-id">SCR02</span>')
+    expect(html).not.toContain('aspect-card-label-name')
     expect(html).toContain('--card-accent:#d9894a')
     expect(html).toContain('border-color:#d9894a')
     expect(html).toContain('aria-label="Screen 2 of 3: SCR02"')
@@ -581,5 +586,78 @@ describe('screen problems follow moved rows', () => {
   it('drops rows that were deleted and keeps keys when nothing was recorded', () => {
     expect(remapKeys({ screen_1_id: 'x' }, ['a', 'b'], ['a'])).toEqual({})
     expect(remapKeys({ screen_1_id: 'x' }, undefined, ['a'])).toEqual({ screen_1_id: 'x' })
+  })
+})
+
+describe('preview label', () => {
+  it('keeps the screen id and adds the display name under it when there is one', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        ScreenCard,
+        cardProps({ screen: { uid: 'u-1', id: 'SCR02', name: 'HouseRight', resolution: '1920x1080' } }),
+      ),
+    )
+    expect(html).toContain('<span class="aspect-card-label-id">SCR02</span><span class="aspect-card-label-name">HouseRight</span>')
+    const blank = renderToStaticMarkup(
+      createElement(
+        ScreenCard,
+        cardProps({ screen: { uid: 'u-1', id: 'SCR02', name: '   ', resolution: '1920x1080' } }),
+      ),
+    )
+    expect(blank).not.toContain('aspect-card-label-name')
+  })
+
+  it('scales down to fit a long id or a narrow or short box, and never below a floor', () => {
+    expect(labelScale({ width: 128, height: 72 }, { width: 40, height: 14 })).toBe(1)
+    const longId = labelScale({ width: 128, height: 72 }, { width: 260, height: 24 })
+    expect(longId).toBeLessThan(1)
+    expect(longId * 260).toBeLessThanOrEqual(128 - 6)
+    const tall = labelScale({ width: 30, height: 72 }, { width: 40, height: 14 })
+    expect(tall).toBeLessThan(1)
+    expect(tall * 40).toBeLessThanOrEqual(30 - 6 + 0.01)
+    const wide = labelScale({ width: 128, height: 22 }, { width: 40, height: 24 })
+    expect(wide).toBeLessThan(1)
+    expect(wide * 24).toBeLessThanOrEqual(22 - 6 + 0.01)
+    expect(labelScale({ width: 8, height: 8 }, { width: 400, height: 40 })).toBe(0.2)
+  })
+})
+
+describe('sort by screen id', () => {
+  const ids = (rows: { id: string }[]) => rows.map((row) => row.id)
+
+  it('uses natural, case-insensitive order', () => {
+    const rows = [{ id: 'SCR10' }, { id: 'scr2' }, { id: 'SCR01' }, { id: 'SCR2' }, { id: 'SCR1' }]
+    expect(ids(sortScreensById(rows, 'asc'))).toEqual(['SCR01', 'SCR1', 'scr2', 'SCR2', 'SCR10'])
+    expect(compareScreenIds('SCR2', 'SCR10')).toBeLessThan(0)
+    expect(compareScreenIds('scr01', 'SCR02')).toBeLessThan(0)
+  })
+
+  it('reverses the order when descending', () => {
+    const rows = [{ id: 'SCR2' }, { id: 'SCR10' }, { id: 'SCR01' }]
+    expect(ids(sortScreensById(rows, 'desc'))).toEqual(['SCR10', 'SCR2', 'SCR01'])
+  })
+
+  it('keeps ties in their current order, both ways', () => {
+    const rows = [
+      { id: 'scr01', tag: 'a' },
+      { id: 'SCR02', tag: 'b' },
+      { id: 'SCR01', tag: 'c' },
+    ]
+    expect(sortScreensById(rows, 'asc').map((r) => r.tag)).toEqual(['a', 'c', 'b'])
+    expect(sortScreensById(rows, 'desc').map((r) => r.tag)).toEqual(['b', 'a', 'c'])
+  })
+
+  it('puts empty ids last in both directions and does not change the input', () => {
+    const rows = [{ id: '' }, { id: 'SCR02' }, { id: '  ' }, { id: 'SCR01' }]
+    const copy = rows.map((r) => ({ ...r }))
+    expect(ids(sortScreensById(rows, 'asc'))).toEqual(['SCR01', 'SCR02', '', '  '])
+    expect(ids(sortScreensById(rows, 'desc'))).toEqual(['SCR02', 'SCR01', '', '  '])
+    expect(rows).toEqual(copy)
+  })
+
+  it('knows when the list is already sorted', () => {
+    expect(isSortedById([{ id: 'SCR01' }, { id: 'SCR02' }], 'asc')).toBe(true)
+    expect(isSortedById([{ id: 'SCR01' }, { id: 'SCR02' }], 'desc')).toBe(false)
+    expect(isSortedById([], 'asc')).toBe(true)
   })
 })

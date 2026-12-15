@@ -199,9 +199,6 @@ export function ScreenCard({
         >
           <span aria-hidden="true">⋮⋮</span>
         </button>
-        <span className="screen-card-position" aria-hidden="true">
-          {position}
-        </span>
         <strong className="screen-card-title">{screen.id.trim() || 'New screen'}</strong>
         <div className="screen-card-actions">
           <button
@@ -330,7 +327,7 @@ export function ScreenCard({
             <span className="config-field-error">{fieldErrors[`screen_${index}_specs`]}</span>
           )}
         </div>
-        <AspectCard resolution={resolution} accent={accent} position={position} />
+        <AspectCard resolution={resolution} accent={accent} screenId={screen.id} name={screen.name} />
       </div>
     </article>
   )

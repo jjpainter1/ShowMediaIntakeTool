@@ -6,6 +6,7 @@ import { BulkAddModal } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
 import { ScreenCard } from './ScreenCard'
 import { screenAccent, useFlipAnimation } from './screenMotion'
+import { isSortedById, sortScreensById, type SortDirection } from './screenSort'
 import {
   dragCommitsMove,
   dragScrollDelta,
@@ -67,7 +68,10 @@ export function ScreensEditor({
   const [busy, setBusy] = useState<'add' | number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [announce, setAnnounce] = useState('')
-  const [moved, setMoved] = useState<{ uid: string; nonce: number } | null>(null)
+  const [moved, setMoved] = useState<{ uids: string[]; nonce: number } | null>(null)
+  const [sortOpen, setSortOpen] = useState(false)
+  const sortRef = useRef<HTMLDivElement>(null)
+  const sortToggleRef = useRef<HTMLButtonElement>(null)
   const orderKey = screens.map((screen, index) => screen.uid ?? `pending-${index}`).join('|')
   useFlipAnimation(listRef, orderKey)
 
@@ -78,6 +82,50 @@ export function ScreensEditor({
     const timer = window.setTimeout(() => setMoved(null), 1400)
     return () => window.clearTimeout(timer)
   }, [moved])
+
+  useEffect(() => {
+    if (!sortOpen) {
+      return
+    }
+    function onPointer(event: globalThis.PointerEvent) {
+      if (!sortRef.current?.contains(event.target as Node)) {
+        setSortOpen(false)
+      }
+    }
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setSortOpen(false)
+        sortToggleRef.current?.focus()
+      }
+    }
+    window.addEventListener('pointerdown', onPointer)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onPointer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [sortOpen])
+
+  function sortBy(direction: SortDirection) {
+    setSortOpen(false)
+    sortToggleRef.current?.focus()
+    const current = screensRef.current
+    const word = direction === 'asc' ? 'ascending' : 'descending'
+    if (isSortedById(current, direction)) {
+      setAnnounce(`Screens are already in Screen ID ${word} order.`)
+      return
+    }
+    const sorted = sortScreensById(current, direction)
+    const movedUids = sorted
+      .filter((screen, index) => screen !== current[index])
+      .map((screen) => screen.uid)
+      .filter((uid): uid is string => Boolean(uid))
+    setMoved((previous) => ({ uids: movedUids, nonce: (previous?.nonce ?? 0) + 1 }))
+    commit(
+      (latest) => (isSortedById(latest, direction) ? latest : sortScreensById(latest, direction)),
+      `Sorted screens by Screen ID, ${word}.`,
+    )
+  }
 
   useEffect(() => {
     if (screens.every((screen) => screen.uid)) {
@@ -121,7 +169,7 @@ export function ScreensEditor({
     const label = screenLabel(current[index])
     const uid = current[index].uid
     if (uid) {
-      setMoved((previous) => ({ uid, nonce: (previous?.nonce ?? 0) + 1 }))
+      setMoved((previous) => ({ uids: [uid], nonce: (previous?.nonce ?? 0) + 1 }))
     }
     commit(
       (latest) => {
@@ -332,7 +380,7 @@ export function ScreensEditor({
             ? ' Set framerate, color space, and color range on each screen.'
             : ' Video specs are shared — configure them on the Expected Specs tab.'}
           {' '}
-          Drag a handle to reorder, or use Up and Down. Save the configuration when the list is right.
+          Drag a handle to reorder, use Up and Down, or Sort by Screen ID. Save the configuration when the list is right.
         </p>
         <div className="screens-editor-actions">
           <button
@@ -351,6 +399,29 @@ export function ScreensEditor({
           >
             Bulk add
           </button>
+          <div className="screens-sort" ref={sortRef}>
+            <button
+              type="button"
+              ref={sortToggleRef}
+              className="btn-secondary screens-sort-toggle"
+              aria-haspopup="menu"
+              aria-expanded={sortOpen}
+              onClick={() => setSortOpen((open) => !open)}
+              disabled={busy !== null || screens.length < 2}
+            >
+              Sort <span aria-hidden="true">▾</span>
+            </button>
+            {sortOpen && (
+              <div className="screens-sort-menu" role="menu" aria-label="Sort screens">
+                <button type="button" role="menuitem" onClick={() => sortBy('asc')}>
+                  Screen ID ascending
+                </button>
+                <button type="button" role="menuitem" onClick={() => sortBy('desc')}>
+                  Screen ID descending
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -388,7 +459,11 @@ export function ScreensEditor({
               fieldWarnings={fieldWarnings}
               accent={screenAccent(screen.uid, index)}
               justMoved={
-                moved && screen.uid === moved.uid ? (moved.nonce % 2 === 0 ? 'b' : 'a') : null
+                moved && screen.uid && moved.uids.includes(screen.uid)
+                  ? moved.nonce % 2 === 0
+                    ? 'b'
+                    : 'a'
+                  : null
               }
               dragging={drag?.from === index}
               dropTarget={drag !== null && drag.over === index && drag.from !== index}

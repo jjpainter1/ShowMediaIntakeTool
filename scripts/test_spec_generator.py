@@ -432,6 +432,62 @@ def test_bad_bit_depth_is_plain_english() -> None:
     print("PASS  a bad audio bit depth is refused in plain English")
 
 
+def _screens(count: int) -> list[dict]:
+    return [
+        {"id": f"SCR{n:02d}", "name": f"Screen{n}", "resolution": "1920x1080"}
+        for n in range(1, count + 1)
+    ]
+
+
+def _tree_paragraphs(document: docx.Document) -> list:
+    return [p for p in document.paragraphs if p.text.startswith(("├──", "└──"))]
+
+
+def _assert_folder_tree(count: int) -> None:
+    document = _generate(_config(screens=_screens(count)))
+    tree = _tree_paragraphs(document)
+    expected = count + 2  # every screen + SCRall + AUD
+    assert len(tree) == expected, f"{count} screens: {len(tree)} tree lines, wanted {expected}"
+    for index, para in enumerate(tree, start=1):
+        wanted = "└" if index == expected else "├"
+        assert para.text.startswith(wanted), f"line {index} should start with {wanted}: {para.text}"
+    assert f"{expected:02d}_AUD/" in tree[-1].text, tree[-1].text
+    assert f"{count + 1:02d}_SCRall/" in tree[-2].text, tree[-2].text
+    fonts = {(p.runs[0].font.name, p.runs[0].font.size, p.runs[0].font.bold) for p in tree}
+    assert len(fonts) == 1, f"tree lines use mixed fonts: {fonts}"
+    assert tree[0].runs[0].font.name == "Consolas"
+    shaded = {bool(p._p.xpath("./w:pPr/w:shd")) for p in tree}
+    assert shaded == {True}, "every tree line keeps the grey code-block shading"
+    # The tree must be one unbroken block, and nothing after it may be overwritten.
+    elements = [p._p for p in document.paragraphs]
+    first = elements.index(tree[0]._p)
+    assert elements[first : first + expected] == [p._p for p in tree], "tree lines are not contiguous"
+    body = _body(document)
+    assert "BEFORE FULL DELIVERY - REQUIRED TEST RENDER" in body
+    assert "KEY RULES" in body
+    for rule in (
+        "Deliver as early as possible",
+        "Versions only increment",
+        "Slug stays identical across versions",
+        "No spaces, dots or special characters in filenames",
+        "Match the folder structure above",
+    ):
+        assert rule in body, f"{count} screens: key rule lost: {rule}"
+
+
+def test_folder_tree_survives_any_screen_count() -> None:
+    for count in (1, 3, 5, 6, 8, 12):
+        _assert_folder_tree(count)
+    print("PASS  folder tree is complete and consistently styled for 1-12 screens")
+
+
+def test_flat_intake_has_no_folder_tree() -> None:
+    document = _generate(_config(screens=_screens(8), intake={"mode": "flat"}))
+    assert _tree_paragraphs(document) == []
+    assert "KEY RULES" in _body(document)
+    print("PASS  flat intake drops the folder tree and keeps the key rules")
+
+
 def main() -> int:
     tests = [
         test_uniform_screens_state_shared_specs,
@@ -446,6 +502,8 @@ def main() -> int:
         test_missing_or_empty_screens_write_nothing,
         test_numbering_and_cloud_lines_are_clear,
         test_bad_bit_depth_is_plain_english,
+        test_folder_tree_survives_any_screen_count,
+        test_flat_intake_has_no_folder_tree,
     ]
     failures = 0
     for test in tests:

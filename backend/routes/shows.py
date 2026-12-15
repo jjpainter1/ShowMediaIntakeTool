@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from modules.config import (
 )
 from modules.dashboard_files import list_screen_file_details
 from modules.recent_shows import add_or_update, load_recent_shows, set_dashboard_view
+from modules.logsetup import unexpected_error_message
+from modules.screen_editor import ScreenEditorError, preview_range, suggest_next_token
 from modules.setup import create_new_show, ensure_media_structure, open_in_editor
 from modules.show_report import (
     gather_snapshot,
@@ -31,6 +34,7 @@ from modules.show_report import (
 )
 
 router = APIRouter(tags=["shows"])
+_screens_log = logging.getLogger("smit.screens")
 
 
 class RecentShowOut(BaseModel):
@@ -72,6 +76,20 @@ class DashboardViewBody(BaseModel):
 
 class OpenConfigBody(BaseModel):
     path: str
+
+
+class NextTokenBody(BaseModel):
+    existing_ids: list[str] = Field(default_factory=list)
+    source_id: str = ""
+
+
+class PreviewRangeBody(BaseModel):
+    existing_ids: list[str] = Field(default_factory=list)
+    start: str = ""
+    end: str = ""
+    resolution: str = ""
+    framerate: float | None = None
+    codecs: list[str] = Field(default_factory=list)
 
 
 def _resolve_show_root(path: str) -> Path:
@@ -305,3 +323,49 @@ def create_show(body: CreateShowBody) -> ShowSummaryOut:
         schema_version=config.schema_version,
         config_notes=list(config.load_notes),
     )
+
+
+def _screen_editor_error(exc: Exception, action: str) -> HTTPException:
+    if isinstance(exc, ScreenEditorError):
+        _screens_log.info("Screen editor refused while %s: %s", action, exc.message)
+        return HTTPException(status_code=400, detail=exc.message)
+    _screens_log.exception("Screen editor failed while %s", action)
+    return HTTPException(status_code=400, detail=unexpected_error_message(action))
+
+
+@router.post("/shows/screens/next-token")
+def next_screen_token(body: NextTokenBody) -> dict:
+    try:
+        token = suggest_next_token(body.existing_ids, body.source_id)
+    except Exception as exc:
+        raise _screen_editor_error(exc, "suggesting the next screen id") from exc
+    _screens_log.info(
+        "Next screen id %s from %s (%d existing)",
+        token,
+        body.source_id.strip(),
+        len(body.existing_ids),
+    )
+    return {"token": token}
+
+
+@router.post("/shows/screens/preview-range")
+def preview_screen_range(body: PreviewRangeBody) -> dict:
+    try:
+        preview = preview_range(
+            body.existing_ids,
+            body.start,
+            body.end,
+            body.resolution,
+            body.framerate,
+            body.codecs,
+        )
+    except Exception as exc:
+        raise _screen_editor_error(exc, "previewing the screen range") from exc
+    _screens_log.info(
+        "Screen range %s–%s: %d new, %d already in the show",
+        body.start.strip(),
+        body.end.strip(),
+        preview["create_count"],
+        preview["skip_count"],
+    )
+    return preview

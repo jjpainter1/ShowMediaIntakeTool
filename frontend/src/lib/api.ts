@@ -852,6 +852,30 @@ export function previewScreenRange(body: {
   })
 }
 
+export type ScreenIssue = {
+  index: number | null
+  field: 'id' | 'name' | 'resolution' | 'specs' | 'screens'
+  message: string
+  level: 'error' | 'warning'
+}
+
+export type ScreenValidation = {
+  ok: boolean
+  errors: ScreenIssue[]
+  warnings: ScreenIssue[]
+}
+
+/** Check screens with the same Python rules a save uses. */
+export function validateScreenList(body: {
+  screens: ShowConfigData['screens']
+  intake_mode: string
+}): Promise<ScreenValidation> {
+  return apiRequest('/api/shows/screens/validate', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export function saveShowConfig(
   path: string,
   config: ShowConfigData,

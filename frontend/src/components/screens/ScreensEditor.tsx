@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { describeApiError, suggestNextScreenToken, type ShowConfigData } from '../../lib/api'
 import type { FieldErrors } from '../../lib/configValidation'
 import { BulkAddModal } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
 import { ScreenCard } from './ScreenCard'
+import { screenAccent, useFlipAnimation } from './screenMotion'
 import {
   dragCommitsMove,
   dragScrollDelta,
@@ -32,6 +33,7 @@ type ScreensEditorProps = {
   screens: ScreenDraft[]
   perScreen: boolean
   fieldErrors: FieldErrors
+  fieldWarnings: FieldErrors
   showSpecs: ShowConfigData['expected_specs']
   codecs: string[]
   onScreensChange: (update: (screens: ScreenDraft[]) => ScreenDraft[]) => void
@@ -47,6 +49,7 @@ export function ScreensEditor({
   screens,
   perScreen,
   fieldErrors,
+  fieldWarnings,
   showSpecs,
   codecs,
   onScreensChange,
@@ -54,7 +57,9 @@ export function ScreensEditor({
   const listRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const screensRef = useRef(screens)
-  screensRef.current = screens
+  useLayoutEffect(() => {
+    screensRef.current = screens
+  }, [screens])
   const [drag, setDrag] = useState<DragState | null>(null)
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   const [deleted, setDeleted] = useState<DeletedScreen | null>(null)
@@ -62,6 +67,17 @@ export function ScreensEditor({
   const [busy, setBusy] = useState<'add' | number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [announce, setAnnounce] = useState('')
+  const [moved, setMoved] = useState<{ uid: string; nonce: number } | null>(null)
+  const orderKey = screens.map((screen, index) => screen.uid ?? `pending-${index}`).join('|')
+  useFlipAnimation(listRef, orderKey)
+
+  useEffect(() => {
+    if (!moved) {
+      return
+    }
+    const timer = window.setTimeout(() => setMoved(null), 1400)
+    return () => window.clearTimeout(timer)
+  }, [moved])
 
   useEffect(() => {
     if (screens.every((screen) => screen.uid)) {
@@ -103,6 +119,10 @@ export function ScreensEditor({
       return
     }
     const label = screenLabel(current[index])
+    const uid = current[index].uid
+    if (uid) {
+      setMoved((previous) => ({ uid, nonce: (previous?.nonce ?? 0) + 1 }))
+    }
     commit(
       (latest) => {
         if (to === index || to < 0 || to >= latest.length || index < 0 || index >= latest.length) {
@@ -365,6 +385,11 @@ export function ScreensEditor({
               count={screens.length}
               perScreen={perScreen}
               fieldErrors={fieldErrors}
+              fieldWarnings={fieldWarnings}
+              accent={screenAccent(screen.uid, index)}
+              justMoved={
+                moved && screen.uid === moved.uid ? (moved.nonce % 2 === 0 ? 'b' : 'a') : null
+              }
               dragging={drag?.from === index}
               dropTarget={drag !== null && drag.over === index && drag.from !== index}
               onPatch={(partial) => patchScreen(index, partial)}

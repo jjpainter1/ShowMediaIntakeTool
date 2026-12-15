@@ -17,6 +17,11 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - Screen ids can be at most 64 characters. Resolution width and height have to be from 1 to 32768. A trailing newline is not a valid id.
 - Add and Duplicate use the list as it is when the answer comes back. The bulk-add dialog stays open if you click the dimmed page after changing the form. Escape closes a dialog once.
 - A custom frame rate can be typed as 29.97 or 59.94. The number is checked when you leave the field.
+- Each screen card shows its position number and a color stripe. The same color outlines its aspect preview. A moved card flashes briefly, and cards slide to their new place after a drag or Up/Down. Both are off when Windows asks for reduced motion.
+- A blank display name shows "Display name (optional)" and a yellow note. It does not block saving.
+- Screen problems such as a duplicate id show while you type. The backend checks the list with the same rules a save uses. The input gets a red outline, a summary sits above Save, and Save stays off until the problems are fixed.
+- The Screens list no longer appears under Expected Specs or other tabs after saving.
+- Expected Specs: the custom frame rate box accepts 29.97 and 59.94. Frame rates outside 1 to 240 are refused with a plain sentence. Only the label text opens a dropdown, and the Framerate and Audio Sample Rate fields line up.
 
 ### Command line
 

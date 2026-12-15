@@ -177,3 +177,13 @@ Vitest covers move up/down, the drop index math, which drag endings commit a mov
 ## Windows / Tauri follow-up
 
 This editor is exercised in a browser against the FastAPI backend. Still to confirm on a show machine: the Tauri webview's pointer capture while dragging, focus rings under the desktop shell, and that saving a reordered config from the packaged app reloads in that order.
+
+## Fix round (Dec 15 GUI test)
+
+- **Position and accent.** Each card shows its 1-based position. A stable accent color, picked from the screen's client uid, colors the card stripe and the aspect preview outline. It follows the screen when it moves.
+- **Motion.** After any reorder the moved card flashes for about a second, and every card that changed place slides from its old position (FLIP, 220 ms). With prefers-reduced-motion the slide is skipped and the flash becomes a static outline.
+- **Display name.** The placeholder is "Display name (optional)". A blank name is a warning from `screen_issues`: a dashed yellow outline and a note. It does not block saving.
+- **Live validation.** `modules/config.py` `screen_issues()` holds the screen rules. `validate_config` raises its first error, and `POST /api/shows/screens/validate` returns all of them. ConfigView sends the payload's screens (trimmed ids, no uids) 300 ms after typing stops and keeps only the newest answer. Offending inputs get a red outline, a summary sits above Save, and Save is disabled while errors remain. Save asks once more before writing. If the check can't reach the backend, a note says so and Save still goes through the backend's own check.
+- **Tab panel.** The Screens tab stays mounted for undo and drag state. `ConfigTabPanel` adds `display: none` inline, because `.config-screens { display: grid }` overrode the `hidden` attribute and the list showed under other tabs.
+- **Frame rate cap.** `framerate_problem()` refuses anything outside 1 to 240 for show-level and per-screen specs, and bulk add uses the same check.
+

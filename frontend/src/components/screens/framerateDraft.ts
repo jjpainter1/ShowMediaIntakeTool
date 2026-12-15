@@ -19,3 +19,21 @@ export function parseFramerateDraft(
   }
   return { ok: true, value }
 }
+
+/** Same idea for whole-number fields such as audio sample rate and channels. */
+export function parseWholeNumberDraft(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { ok: true, value: null }
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false }
+  }
+  const value = Number(trimmed)
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    return { ok: false }
+  }
+  return { ok: true, value }
+}

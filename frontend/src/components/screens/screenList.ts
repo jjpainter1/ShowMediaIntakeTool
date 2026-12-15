@@ -44,10 +44,7 @@ export function ensureScreenUids(
 export function configForCompare(config: ShowConfigData): ShowConfigData {
   return {
     ...config,
-    screens: config.screens.map((screen) => {
-      const { uid: _uid, ...rest } = screen
-      return rest
-    }),
+    screens: config.screens.map((screen) => withoutUid(screen)),
   }
 }
 
@@ -120,10 +117,16 @@ export function nextSourceId(screens: readonly ScreenDraft[]): string {
   return 'SCR00'
 }
 
+/** A copy of a screen without its client-only uid. */
+export function withoutUid<T extends { uid?: string }>(screen: T): Omit<T, 'uid'> {
+  const rest: T = { ...screen }
+  delete rest.uid
+  return rest
+}
+
 export function duplicateScreen(source: ScreenDraft, token: string): ScreenDraft {
-  const { uid: _uid, ...rest } = source
   return {
-    ...rest,
+    ...withoutUid(source),
     uid: newScreenUid(),
     id: token,
     ...(source.expected_specs ? { expected_specs: { ...source.expected_specs } } : {}),

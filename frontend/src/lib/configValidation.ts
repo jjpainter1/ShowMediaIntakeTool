@@ -8,7 +8,6 @@ export type FieldErrors = Record<string, string>
 
 const FILENAME_SAFE = /^[A-Za-z0-9_-]+$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const RESOLUTION_RE = /^\d+x\d+$/
 
 export const DEFAULT_FILENAME_TOKENS = ['screen', 'content', 'version', 'date'] as const
 
@@ -126,10 +125,6 @@ export function isValidDate(value: string): boolean {
 
 export function isValidEmail(value: string): boolean {
   return value.includes('@') && value.trim().length > 0
-}
-
-export function isValidResolution(value: string): boolean {
-  return !value || RESOLUTION_RE.test(value)
 }
 
 export function specFieldKey(
@@ -299,57 +294,18 @@ export function validateExpectedSpecs(config: ShowConfigData): FieldErrors {
   return errors
 }
 
-export function validateScreens(config: ShowConfigData): FieldErrors {
-  const errors: FieldErrors = {}
-  const seen = new Map<string, string>()
-  config.screens.forEach((screen, index) => {
-    const id = screen.id.trim()
-    if (!id) {
-      errors[`screen_${index}_id`] = 'Screen ID is required'
-    } else if (!isFilenameSafe(id)) {
-      errors[`screen_${index}_id`] = 'Only letters, digits, hyphens, and underscores'
-    } else {
-      const previous = seen.get(id.toLowerCase())
-      if (previous === undefined) {
-        seen.set(id.toLowerCase(), id)
-      } else if (previous === id) {
-        errors[`screen_${index}_id`] = `Duplicate screen ID: ${id}`
-      } else {
-        errors[`screen_${index}_id`] = windowsScreenFolderClash(previous, id)
-      }
-    }
-    if (screen.name?.trim() && !isFilenameSafe(screen.name.trim())) {
-      errors[`screen_${index}_name`] = 'Only letters, digits, hyphens, and underscores'
-    }
-    const resolution = screen.resolution?.trim() ?? ''
-    if (resolution && !isValidResolution(resolution)) {
-      errors[`screen_${index}_resolution`] = 'Use ####x#### format'
-    }
-    if (isPerScreenOutput(config) && id && !screen.expected_specs) {
-      errors[`screen_${index}_specs`] = 'Output specs block missing for screen'
-    }
-  })
-  if (config.intake?.mode === 'flat' && config.screens.length === 0) {
-    errors.screens = 'Add at least one screen for flat intake mode'
-  }
-  return errors
-}
-
 export function validateAll(config: ShowConfigData): { tab: ConfigTab; errors: FieldErrors } | null {
   const info = validateShowInfo(config)
   const specs = validateExpectedSpecs(config)
-  const screens = validateScreens(config)
-  const errors = { ...info, ...specs, ...screens }
+  // Screen rules live in Python. ConfigView asks the backend before saving.
+  const errors = { ...info, ...specs }
   if (!Object.keys(errors).length) {
     return null
   }
   if (Object.keys(info).length) {
     return { tab: 'info', errors }
   }
-  if (Object.keys(specs).length) {
-    return { tab: 'specs', errors }
-  }
-  return { tab: 'screens', errors }
+  return { tab: 'specs', errors }
 }
 
 export function buildConfigPayload(config: ShowConfigData): ShowConfigData {

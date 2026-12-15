@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { PointerEvent, KeyboardEvent } from 'react'
+import { useId, useState } from 'react'
+import type { CSSProperties, PointerEvent, KeyboardEvent } from 'react'
 import type { FieldErrors } from '../../lib/configValidation'
 import { AspectCard } from './AspectCard'
 import { parseFramerateDraft } from './framerateDraft'
@@ -17,6 +17,9 @@ type ScreenCardProps = {
   count: number
   perScreen: boolean
   fieldErrors: FieldErrors
+  fieldWarnings: FieldErrors
+  accent: string
+  justMoved: 'a' | 'b' | null
   dragging: boolean
   dropTarget: boolean
   onPatch: (partial: Partial<ScreenDraft>) => void
@@ -118,6 +121,9 @@ export function ScreenCard({
   count,
   perScreen,
   fieldErrors,
+  fieldWarnings,
+  accent,
+  justMoved,
   dragging,
   dropTarget,
   onPatch,
@@ -134,6 +140,22 @@ export function ScreenCard({
   const knownResolution = RESOLUTION_OPTIONS.includes(resolution)
   const resolutionChoice = resolution && knownResolution ? resolution : '__custom__'
   const specs = screen.expected_specs
+  const fieldId = useId()
+  const idError = fieldErrors[`screen_${index}_id`]
+  const nameError = fieldErrors[`screen_${index}_name`]
+  const nameWarning = nameError ? undefined : fieldWarnings[`screen_${index}_name`]
+  const resolutionError = fieldErrors[`screen_${index}_resolution`]
+  const position = index + 1
+  const cardStyle = { '--card-accent': accent } as CSSProperties
+  const classes = [
+    'screen-card',
+    dragging ? 'is-dragging' : '',
+    dropTarget ? 'is-drop-target' : '',
+    justMoved ? `is-just-moved-${justMoved}` : '',
+    idError || nameError || resolutionError ? 'has-error' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   function patchSpecs(
     field: 'framerate' | 'color_space' | 'color_range',
@@ -156,9 +178,12 @@ export function ScreenCard({
 
   return (
     <article
-      className={`screen-card${dragging ? ' is-dragging' : ''}${dropTarget ? ' is-drop-target' : ''}`}
+      className={classes}
+      style={cardStyle}
       data-screen-index={index}
+      data-screen-uid={screen.uid}
       role="listitem"
+      aria-label={`Screen ${position} of ${count}: ${label}`}
     >
       <div className="screen-card-toolbar">
         <button
@@ -174,6 +199,9 @@ export function ScreenCard({
         >
           <span aria-hidden="true">⋮⋮</span>
         </button>
+        <span className="screen-card-position" aria-hidden="true">
+          {position}
+        </span>
         <strong className="screen-card-title">{screen.id.trim() || 'New screen'}</strong>
         <div className="screen-card-actions">
           <button
@@ -207,12 +235,16 @@ export function ScreenCard({
             <input
               value={screen.id}
               placeholder="SCR01"
+              className={idError ? 'is-invalid' : undefined}
               aria-label={`Screen ID for ${label}`}
+              aria-invalid={idError ? true : undefined}
+              aria-describedby={idError ? `${fieldId}-id-error` : undefined}
+              data-screen-field="id"
               onChange={(event) => onPatch({ id: event.target.value })}
             />
-            {fieldErrors[`screen_${index}_id`] && (
-              <span className="config-field-error" role="alert">
-                {fieldErrors[`screen_${index}_id`]}
+            {idError && (
+              <span id={`${fieldId}-id-error`} className="config-field-error">
+                {idError}
               </span>
             )}
           </label>
@@ -220,20 +252,31 @@ export function ScreenCard({
             <span>Display name</span>
             <input
               value={screen.name ?? ''}
-              placeholder="HouseLeft"
+              placeholder="Display name (optional)"
+              className={nameError ? 'is-invalid' : nameWarning ? 'is-missing' : undefined}
               aria-label={`Display name for ${label}`}
+              aria-invalid={nameError ? true : undefined}
+              aria-describedby={
+                nameError || nameWarning ? `${fieldId}-name-note` : undefined
+              }
+              data-screen-field="name"
               onChange={(event) => onPatch({ name: event.target.value })}
             />
-            {fieldErrors[`screen_${index}_name`] && (
-              <span className="config-field-error" role="alert">
-                {fieldErrors[`screen_${index}_name`]}
+            {nameError ? (
+              <span id={`${fieldId}-name-note`} className="config-field-error">
+                {nameError}
               </span>
-            )}
+            ) : nameWarning ? (
+              <span id={`${fieldId}-name-note`} className="config-field-warning">
+                {nameWarning}
+              </span>
+            ) : null}
           </label>
           <label className="field">
             <span>Resolution</span>
             <select
               aria-label={`Resolution for ${label}`}
+              className={resolutionError && resolutionChoice !== '__custom__' ? 'is-invalid' : undefined}
               value={resolutionChoice}
               onChange={(event) => {
                 const value = event.target.value
@@ -251,15 +294,14 @@ export function ScreenCard({
               <input
                 value={resolution}
                 placeholder="3840x1080"
+                className={resolutionError ? 'is-invalid' : undefined}
+                aria-invalid={resolutionError ? true : undefined}
+                data-screen-field="resolution"
                 aria-label={`Custom resolution for ${label}`}
                 onChange={(event) => onPatch({ resolution: event.target.value })}
               />
             )}
-            {fieldErrors[`screen_${index}_resolution`] && (
-              <span className="config-field-error" role="alert">
-                {fieldErrors[`screen_${index}_resolution`]}
-              </span>
-            )}
+            {resolutionError && <span className="config-field-error">{resolutionError}</span>}
           </label>
           {perScreen && (
             <>
@@ -285,12 +327,10 @@ export function ScreenCard({
             </>
           )}
           {fieldErrors[`screen_${index}_specs`] && (
-            <span className="config-field-error" role="alert">
-              {fieldErrors[`screen_${index}_specs`]}
-            </span>
+            <span className="config-field-error">{fieldErrors[`screen_${index}_specs`]}</span>
           )}
         </div>
-        <AspectCard resolution={resolution} />
+        <AspectCard resolution={resolution} accent={accent} position={position} />
       </div>
     </article>
   )

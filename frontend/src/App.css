@@ -2027,6 +2027,55 @@ code {
   font-size: 0.75rem;
 }
 
+.config-field-warning {
+  color: #e8d060;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.field input.is-invalid,
+.field select.is-invalid,
+.config-spec-custom-input.is-invalid {
+  border-color: #e06666;
+  box-shadow: 0 0 0 1px #e06666;
+}
+
+.field input.is-missing {
+  border-color: #8a7a34;
+  border-style: dashed;
+}
+
+.config-save-summary {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #6a3030;
+  border-left: 3px solid #e06666;
+  border-radius: 8px;
+  background: #2a1a1a;
+  color: #f0b0b0;
+  font-size: 0.85rem;
+}
+
+.config-save-summary.is-note {
+  border-color: #5a5230;
+  border-left-color: #e8d060;
+  background: #26241a;
+  color: #e8d9a0;
+}
+
+.config-save-summary ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.config-save-summary .config-link-btn {
+  justify-self: start;
+}
+
 .config-preset-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2072,14 +2121,28 @@ code {
 
 .config-spec-field {
   display: grid;
+  /* label, select, slot: the same three rows in every column */
+  grid-template-rows: auto auto minmax(2.4rem, auto);
+  align-content: start;
   gap: 0.35rem;
-  min-height: 5.5rem;
+}
+
+/* Only the label text opens the dropdown, not the empty space beside it. */
+.config-spec-label {
+  justify-self: start;
+  cursor: pointer;
 }
 
 .config-spec-slot {
   min-height: 2.4rem;
   display: flex;
   align-items: flex-start;
+}
+
+.config-spec-custom {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
 }
 
 .config-spec-slot-hint {
@@ -2695,26 +2758,105 @@ code {
   gap: 0.5rem;
 }
 
-.screen-list {
+.screens-editor .screen-list {
+  position: relative;
   display: grid;
   gap: 0.75rem;
 }
 
-.screen-card {
+.screens-editor .screen-card {
+  --card-accent: var(--screen-accent);
+  position: relative;
   display: grid;
   gap: 0.75rem;
-  padding: 0.85rem 0.9rem 0.95rem;
+  padding: 0.85rem 0.9rem 0.95rem 1.15rem;
   background: var(--screen-bg);
   border: 1px solid var(--screen-border);
   border-radius: 10px;
+  overflow: hidden;
 }
 
-.screen-card.is-dragging {
+/* The per-screen accent: a stripe on the card that matches its preview. */
+.screens-editor .screen-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--card-accent);
+  opacity: 0.85;
+}
+
+.screens-editor .screen-card.has-error {
+  border-color: #6a3030;
+}
+
+.screen-card-position {
+  min-width: 1.7rem;
+  height: 1.7rem;
+  padding: 0 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--card-accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--card-accent) 60%, transparent);
+  color: var(--screen-text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.screens-editor .screen-card.is-just-moved-a {
+  animation: screen-card-flash-a 1.2s ease-out;
+}
+
+.screens-editor .screen-card.is-just-moved-b {
+  animation: screen-card-flash-b 1.2s ease-out;
+}
+
+/* Two identical keyframes so a second move of the same card replays the flash. */
+@keyframes screen-card-flash-a {
+  0%,
+  25% {
+    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-bg));
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+  100% {
+    background: var(--screen-bg);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes screen-card-flash-b {
+  0%,
+  25% {
+    background: color-mix(in srgb, var(--card-accent) 22%, var(--screen-bg));
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+  100% {
+    background: var(--screen-bg);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screens-editor .screen-card.is-just-moved-a,
+  .screens-editor .screen-card.is-just-moved-b {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+
+  .screens-editor .screen-card {
+    transition: none !important;
+  }
+}
+
+.screens-editor .screen-card.is-dragging {
   opacity: 0.72;
   border-color: var(--screen-accent);
 }
 
-.screen-card.is-drop-target {
+.screens-editor .screen-card.is-drop-target {
   box-shadow: inset 0 3px 0 var(--screen-accent);
 }
 
@@ -2792,7 +2934,19 @@ code {
   flex: 1 1 28rem;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  align-items: start;
   gap: 0.65rem;
+}
+
+/* A note under one input must not push the others down or spill sideways. */
+.screen-card-fields > .field {
+  min-width: 0;
+  align-content: start;
+}
+
+.screen-card-fields .config-field-error,
+.screen-card-fields .config-field-warning {
+  overflow-wrap: anywhere;
 }
 
 .aspect-card {
@@ -2823,11 +2977,22 @@ code {
 }
 
 .aspect-card-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background-color: var(--screen-panel);
   background-image: linear-gradient(180deg, var(--screen-panel-shine), transparent 46%);
   border: 1px solid var(--screen-panel-edge);
   border-radius: 2px;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.aspect-card-number {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
 
 .aspect-card-placeholder {

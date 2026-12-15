@@ -2,9 +2,11 @@ import { fitScreenBox, parseDisplayResolution, reduceAspect } from './aspectRati
 
 type AspectCardProps = {
   resolution: string
+  accent?: string
+  position?: number
 }
 
-export function AspectCard({ resolution }: AspectCardProps) {
+export function AspectCard({ resolution, accent, position }: AspectCardProps) {
   const parsed = parseDisplayResolution(resolution)
   const aspect = parsed ? reduceAspect(parsed.width, parsed.height) : null
   const box = parsed ? fitScreenBox(parsed.width, parsed.height) : null
@@ -22,8 +24,14 @@ export function AspectCard({ resolution }: AspectCardProps) {
         {box ? (
           <div
             className="aspect-card-screen"
-            style={{ width: box.width, height: box.height }}
-          />
+            style={{
+              width: box.width,
+              height: box.height,
+              ...(accent ? { borderColor: accent, boxShadow: `inset 0 0 0 1px ${accent}55` } : {}),
+            }}
+          >
+            {position !== undefined && <span className="aspect-card-number">{position}</span>}
+          </div>
         ) : (
           <div className="aspect-card-placeholder" />
         )}

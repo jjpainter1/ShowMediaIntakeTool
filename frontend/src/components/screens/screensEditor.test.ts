@@ -2,14 +2,26 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { ApiError, describeApiError, type ShowConfigData } from '../../lib/api'
-import { buildConfigPayload, validateScreens } from '../../lib/configValidation'
+import appCss from '../../App.css?raw'
+import configViewSource from '../../screens/ConfigView.tsx?raw'
+import { buildConfigPayload } from '../../lib/configValidation'
+import { ConfigTabPanel } from '../ConfigTabPanel'
+import { SpecSelect } from '../../screens/ConfigView'
+import { ScreenCard } from './ScreenCard'
+import {
+  screenCheckBlocksSave,
+  screenCheckFromResult,
+  screenIssueKey,
+  remapScreenKeys as remapKeys,
+  summaryLines,
+} from './screenIssues'
+import { flipOffsets, screenAccent, SCREEN_ACCENTS } from './screenMotion'
 import { AspectCard } from './AspectCard'
 import { PreviewList } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
 import { fitScreenBox, parseDisplayResolution, reduceAspect } from './aspectRatio'
-import { parseFramerateDraft } from './framerateDraft'
+import { parseFramerateDraft, parseWholeNumberDraft } from './framerateDraft'
 import {
-  configForCompare,
   deleteScreenMessage,
   duplicateScreen,
   ensureScreenUids,
@@ -17,6 +29,7 @@ import {
   screenRowKey,
   screensFromPreview,
   undoDelete,
+  withoutUid,
   type ScreenDraft,
 } from './screenList'
 import { dragCommitsMove, dragScrollDelta, dropIndex, indexAfterAltArrow, moveScreen } from './screenOrder'
@@ -163,8 +176,7 @@ describe('screen list edits', () => {
     )
     expect(created).toHaveLength(1)
     expect(created[0].uid).toBeTruthy()
-    const { uid: _uid, ...rest } = created[0]
-    expect(rest).toEqual({
+    expect(withoutUid(created[0])).toEqual({
       id: 'SCR02',
       name: '',
       resolution: '3840x1080',
@@ -217,36 +229,81 @@ function showWith(screens: ShowConfigData['screens']): ShowConfigData {
   }
 }
 
-describe('screen id rules', () => {
-  it('refuses ids that differ only by case', () => {
-    const errors = validateScreens(
-      showWith([
-        { id: 'SCR04', name: 'A', resolution: '1920x1080' },
-        { id: 'scr04', name: 'B', resolution: '1920x1080' },
-      ]),
+describe('screen problems from the backend', () => {
+  const ids = ['SCR01', 'SCR02', 'SCR01']
+
+  it('marks every row the backend names and lists them for the save summary', () => {
+    const check = screenCheckFromResult(
+      {
+        ok: false,
+        errors: [
+          { index: 0, field: 'id', message: "Duplicate screen id: 'SCR01'", level: 'error' },
+          { index: 2, field: 'id', message: "Duplicate screen id: 'SCR01'", level: 'error' },
+        ],
+        warnings: [
+          { index: 1, field: 'name', message: 'No display name.', level: 'warning' },
+        ],
+      },
+      ids,
     )
-    expect(errors.screen_1_id).toBe(
-      'SCR04 and scr04 would share a folder on Windows. Rename one.',
-    )
+    expect(check.errors).toEqual({
+      screen_0_id: "Duplicate screen id: 'SCR01'",
+      screen_2_id: "Duplicate screen id: 'SCR01'",
+    })
+    expect(check.warnings).toEqual({ screen_1_name: 'No display name.' })
+    expect(check.summary).toEqual([
+      "Row 1 (SCR01): Duplicate screen id: 'SCR01'",
+      "Row 3 (SCR01): Duplicate screen id: 'SCR01'",
+    ])
+    expect(screenCheckBlocksSave(check)).toBe(true)
   })
 
-  it('still names an exact duplicate', () => {
-    const errors = validateScreens(
-      showWith([
-        { id: 'SCR04', name: 'A' },
-        { id: 'SCR04', name: 'B' },
-      ]),
+  it('lets a list with only warnings be saved', () => {
+    const check = screenCheckFromResult(
+      {
+        ok: true,
+        errors: [],
+        warnings: [{ index: 0, field: 'name', message: 'No name.', level: 'warning' }],
+      },
+      ['SCR01'],
     )
-    expect(errors.screen_1_id).toBe('Duplicate screen ID: SCR04')
+    expect(screenCheckBlocksSave(check)).toBe(false)
+    expect(screenCheckBlocksSave({ state: 'checking' })).toBe(false)
+    expect(screenCheckBlocksSave({ state: 'unavailable', message: 'down' })).toBe(false)
   })
 
-  it('leaves the client uid out of the saved config and the dirty compare', () => {
-    const config = showWith([{ uid: 'keep-me', id: 'SCR01', name: 'Main', resolution: '1920x1080' }])
-    const payload = buildConfigPayload(config)
-    expect(payload.screens[0]).not.toHaveProperty('uid')
-    expect(JSON.stringify(payload)).not.toContain('keep-me')
-    const withOtherUid = showWith([{ uid: 'other', id: 'SCR01', name: 'Main', resolution: '1920x1080' }])
-    expect(JSON.stringify(configForCompare(config))).toBe(JSON.stringify(configForCompare(withOtherUid)))
+  it('keys list-wide problems and non-object rows sensibly', () => {
+    expect(screenIssueKey({ index: null, field: 'screens' })).toBe('screens')
+    expect(screenIssueKey({ index: 3, field: 'screens' })).toBe('screen_3_id')
+    expect(screenIssueKey({ index: 2, field: 'resolution' })).toBe('screen_2_resolution')
+    const check = screenCheckFromResult(
+      {
+        ok: false,
+        errors: [
+          { index: null, field: 'screens', message: 'Add at least one screen.', level: 'error' },
+        ],
+        warnings: [],
+      },
+      [],
+    )
+    expect(check.summary).toEqual(['Screens: Add at least one screen.'])
+  })
+
+  it('shortens a long summary', () => {
+    const lines = summaryLines(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(lines).toEqual(['a', 'b', 'c', 'd', '…and 2 more problems.'])
+    expect(summaryLines(['a', 'b', 'c', 'd', 'e'])).toEqual(['a', 'b', 'c', 'd', '…and 1 more problem.'])
+    expect(summaryLines(['a'])).toEqual(['a'])
+  })
+
+  it('sends trimmed ids without client uids, so rows line up with the backend', () => {
+    const payload = buildConfigPayload(
+      showWith([
+        { uid: 'u1', id: ' SCR01 ', name: '' },
+        { uid: 'u2', id: 'SCR02', name: 'Right' },
+      ]),
+    )
+    expect(payload.screens).toEqual([{ id: 'SCR01' }, { id: 'SCR02', name: 'Right' }])
   })
 })
 
@@ -260,6 +317,10 @@ describe('custom frame rate', () => {
     expect(parseFramerateDraft('')).toEqual({ ok: true, value: null })
     expect(parseFramerateDraft('abc').ok).toBe(false)
     expect(parseFramerateDraft('29.97.1').ok).toBe(false)
+    expect(parseWholeNumberDraft('48000')).toEqual({ ok: true, value: 48000 })
+    expect(parseWholeNumberDraft('')).toEqual({ ok: true, value: null })
+    expect(parseWholeNumberDraft('44.1').ok).toBe(false)
+    expect(parseWholeNumberDraft('0').ok).toBe(false)
   })
 })
 
@@ -325,5 +386,200 @@ describe('screen editor errors', () => {
     const down = describeApiError(new TypeError('Failed to fetch'))
     expect(down).toContain("Can't reach the Show Media Intake backend")
     expect(down).not.toMatch(/failed to fetch/i)
+  })
+})
+
+function cardProps(overrides: Partial<Parameters<typeof ScreenCard>[0]> = {}) {
+  return {
+    screen: { uid: 'u-1', id: 'SCR02', name: '', resolution: '1920x1080' },
+    index: 1,
+    count: 3,
+    perScreen: false,
+    fieldErrors: {},
+    fieldWarnings: {},
+    accent: '#d9894a',
+    justMoved: null,
+    dragging: false,
+    dropTarget: false,
+    onPatch: () => undefined,
+    onMove: () => undefined,
+    onDuplicate: () => undefined,
+    onDelete: () => undefined,
+    onDragPointerDown: () => undefined,
+    onDragPointerMove: () => undefined,
+    onDragFinish: () => undefined,
+    onDragKeyDown: () => undefined,
+    ...overrides,
+  } as Parameters<typeof ScreenCard>[0]
+}
+
+describe('screen card', () => {
+  it('shows its position and shares its accent with the preview', () => {
+    const html = renderToStaticMarkup(createElement(ScreenCard, cardProps()))
+    expect(html).toContain('class="screen-card-position"')
+    expect(html).toMatch(/screen-card-position"[^>]*>2</)
+    expect(html).toContain('--card-accent:#d9894a')
+    expect(html).toContain('border-color:#d9894a')
+    expect(html).toContain('aria-label="Screen 2 of 3: SCR02"')
+    expect(html).toContain('data-screen-uid="u-1"')
+  })
+
+  it('uses a neutral placeholder and flags a missing name without an error', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        ScreenCard,
+        cardProps({ fieldWarnings: { screen_1_name: 'No display name.' } }),
+      ),
+    )
+    expect(html).toContain('placeholder="Display name (optional)"')
+    expect(html).not.toContain('placeholder="HouseLeft"')
+    expect(html).toContain('is-missing')
+    expect(html).toContain('config-field-warning')
+    expect(html).not.toContain('aria-invalid')
+  })
+
+  it('outlines an invalid id in red and links the message', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        ScreenCard,
+        cardProps({ fieldErrors: { screen_1_id: "Duplicate screen id: 'SCR02'" } }),
+      ),
+    )
+    expect(html).toContain('class="is-invalid"')
+    expect(html).toContain('aria-invalid="true"')
+    expect(html).toContain('Duplicate screen id: &#x27;SCR02&#x27;')
+    expect(html).toContain('has-error')
+  })
+
+  it('replays the flash when the same card moves twice', () => {
+    const first = renderToStaticMarkup(createElement(ScreenCard, cardProps({ justMoved: 'a' })))
+    const second = renderToStaticMarkup(createElement(ScreenCard, cardProps({ justMoved: 'b' })))
+    expect(first).toContain('is-just-moved-a')
+    expect(second).toContain('is-just-moved-b')
+  })
+})
+
+describe('reorder motion', () => {
+  it('gives a screen the same accent wherever it sits', () => {
+    expect(screenAccent('abc', 0)).toBe(screenAccent('abc', 5))
+    expect(SCREEN_ACCENTS).toContain(screenAccent('abc', 0))
+    expect(screenAccent(undefined, 9)).toBe(SCREEN_ACCENTS[1])
+  })
+
+  it('slides only cards that moved', () => {
+    const before = new Map([
+      ['a', 0],
+      ['b', 100],
+      ['c', 200],
+    ])
+    const after = new Map([
+      ['b', 0],
+      ['a', 100],
+      ['c', 200],
+      ['new', 300],
+    ])
+    expect(Object.fromEntries(flipOffsets(before, after))).toEqual({ b: 100, a: -100 })
+  })
+
+  it('turns the flash and slide off for reduced motion', () => {
+    const css = appCss
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(reduced).toContain('animation: none')
+    expect(reduced).toContain('transition: none')
+  })
+})
+
+describe('config tabs', () => {
+  it('hides the screens panel on other tabs even though its class sets display', () => {
+    const hiddenHtml = renderToStaticMarkup(
+      createElement(ConfigTabPanel, {
+        active: false,
+        className: 'config-screens',
+        label: 'Screens',
+        children: createElement('p', null, 'screen list'),
+      }),
+    )
+    expect(hiddenHtml).toContain('hidden=""')
+    expect(hiddenHtml).toContain('display:none')
+    expect(hiddenHtml).toContain('role="tabpanel"')
+    const shownHtml = renderToStaticMarkup(
+      createElement(ConfigTabPanel, {
+        active: true,
+        className: 'config-screens',
+        label: 'Screens',
+        children: createElement('p', null, 'screen list'),
+      }),
+    )
+    expect(shownHtml).not.toContain('hidden')
+    expect(shownHtml).not.toContain('display:none')
+  })
+
+  it('ConfigView wraps the screens editor in the tab panel', () => {
+    const source = configViewSource
+    expect(source).toMatch(/<ConfigTabPanel\s+className="config-screens"\s+active=\{activeTab === 'screens'\}/)
+    expect(source).not.toContain('<div className="config-screens" hidden=')
+  })
+})
+
+describe('expected specs fields', () => {
+  it('ties the label to the select without wrapping it', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpecSelect, {
+        label: 'Framerate (fps)',
+        value: 30,
+        options: ['30'],
+        numeric: true,
+        decimals: true,
+        onChange: () => undefined,
+      }),
+    )
+    const labelFor = html.match(/<label class="config-spec-label" for="([^"]+)"/)
+    expect(labelFor).not.toBeNull()
+    expect(html).toContain(`<select id="${labelFor?.[1]}"`)
+    expect(html).not.toMatch(/<label[^>]*>[^<]*<select/)
+    expect(html).toContain('config-spec-slot')
+  })
+
+  it('keeps a slot under every field so rows line up', () => {
+    const plain = renderToStaticMarkup(
+      createElement(SpecSelect, {
+        label: 'Audio Sample Rate',
+        value: 48000,
+        options: ['48000'],
+        numeric: true,
+        onChange: () => undefined,
+      }),
+    )
+    expect(plain).toContain('config-spec-slot')
+  })
+
+  it('shows a decimal custom frame rate as typed', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpecSelect, {
+        label: 'Framerate (fps)',
+        value: 29.97,
+        options: ['30'],
+        numeric: true,
+        decimals: true,
+        onChange: () => undefined,
+      }),
+    )
+    expect(html).toContain('value="29.97"')
+    expect(html).toContain('inputMode="decimal"')
+  })
+})
+
+describe('screen problems follow moved rows', () => {
+  it('moves row keys to the current order', () => {
+    const keys = { screen_0_id: 'dup', screen_2_name: 'blank', screens: 'list' }
+    expect(remapKeys(keys, ['a', 'b', 'c'], ['c', 'a', 'b'])).toEqual({
+      screen_1_id: 'dup',
+      screen_0_name: 'blank',
+      screens: 'list',
+    })
+  })
+  it('drops rows that were deleted and keeps keys when nothing was recorded', () => {
+    expect(remapKeys({ screen_1_id: 'x' }, ['a', 'b'], ['a'])).toEqual({})
+    expect(remapKeys({ screen_1_id: 'x' }, undefined, ['a'])).toEqual({ screen_1_id: 'x' })
   })
 })

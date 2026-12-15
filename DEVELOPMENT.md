@@ -131,6 +131,7 @@ npm run dev
 | GET | `/api/shows/config?path=` | Raw `show_config.json` |
 | PUT | `/api/shows/config` | Save config (`{ path, config }`) |
 | POST | `/api/shows/screens/next-token` | Next free screen id (`{ existing_ids, source_id }`). Ids are compared case-insensitively, and an id longer than 64 characters is refused. |
+| POST | `/api/shows/screens/validate` | Check a screen list with the rules a save uses (`{ screens, intake_mode }`). Returns `{ ok, errors, warnings }`, each `{ index, field, message, level }`. A blank display name is a warning. |
 | POST | `/api/shows/screens/preview-range` | Preview a screen id range. Existing ids are skipped, including ids that differ only by case. Each resolution side has to be from 1 to 32768. |
 | POST | `/api/shows/migrate?path=` | v1 → v2 migration with backup |
 | POST | `/api/shows/create` | Create folder + starter config |

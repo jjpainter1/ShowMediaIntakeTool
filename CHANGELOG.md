@@ -18,6 +18,10 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ### Fixed
 
+- The Intake Complete summary no longer shows "Infinity GB". The backend now counts files and bytes (an image sequence counts every frame) and the screen only displays them. A size that is not a real number reads as 0 B.
+- A file skipped because an identical one is already in the show folder is easy to spot: a muted row with a "SKIPPED - identical" badge in the plan, a skip count in the summary bar and on the results screen, and a skipped list that opens by default when it is short.
+- Proceed with Copy is disabled, with a short reason underneath, when nothing would be copied (everything is already in the show folder, still being written, or there are no files). Files headed for _REVIEW still count as something to copy.
+- The delivery spec's folder tree is complete and consistently styled for shows with more than five screens. Extra tree lines used to overwrite the test-render heading and the first key rule, and lost the tree's font and shading.
 - The delivery spec states each screen's frame rate and color when screens differ. It no longer tells vendors to check a Notes column that only said "[Optional Notes]".
 - Sample rates print as 44.1 kHz, 48 kHz, and 96 kHz. Bit depth is included only when `expected_specs.audio_bit_depth` is set.
 - Common color-space names such as bt2020nc print as Rec. 2020 (NCL). An unknown name is left as written.

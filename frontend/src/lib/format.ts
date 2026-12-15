@@ -1,4 +1,8 @@
 export function formatFileSize(bytes: number): string {
+  // Never show "Infinity GB" or "NaN B": anything that is not a real size reads as 0 B.
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B'
+  }
   if (bytes < 1024) {
     return `${bytes} B`
   }

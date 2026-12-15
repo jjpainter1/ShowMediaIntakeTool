@@ -435,35 +435,41 @@ def _fill_optional_screen_notes_paragraph(doc: docx.Document, config: ShowConfig
             return
 
 
+def _is_tree_line(para: Paragraph) -> bool:
+    return para.text.startswith("├──") or para.text.startswith("└──")
+
+
 def _rebuild_folder_structure(doc: docx.Document, config: ShowConfig) -> None:
-    """Rebuild folder tree for routed intake; compact flat layout in folder section."""
+    """Rebuild the folder tree for routed intake; compact flat layout in folder section.
+
+    The template ships a short example tree. Extra lines are cloned from a template
+    tree paragraph (so shading, spacing, and the monospace font carry over) and
+    inserted right after the tree. Nothing outside the tree is ever overwritten.
+    """
     if is_flat_intake(config):
         _apply_flat_folder_structure(doc)
         return
 
     lines = _folder_structure_lines(config)
-    folder_indices = [
-        index
-        for index, para in enumerate(doc.paragraphs)
-        if para.text.startswith("├──") or para.text.startswith("└──")
-    ]
-    if not folder_indices:
+    tree_paras = [para for para in doc.paragraphs if _is_tree_line(para)]
+    if not tree_paras:
+        _LOGGER.warning("Spec template has no folder tree to fill; skipping the folder section.")
         return
 
-    first_idx = folder_indices[0]
-    template_para = doc.paragraphs[first_idx]
+    template_element = deepcopy(tree_paras[0]._p)
+    last: Paragraph | None = None
     for offset, line in enumerate(lines):
-        idx = first_idx + offset
-        if idx < len(doc.paragraphs):
-            _set_paragraph_text_preserve_style(doc.paragraphs[idx], line)
+        if offset < len(tree_paras):
+            para = tree_paras[offset]
         else:
-            new_para = _insert_paragraph_after(doc.paragraphs[idx - 1])
-            _write_paragraph_from_template(new_para, line, template_para)
+            new_p = deepcopy(template_element)  # last is set: tree_paras is not empty
+            last._p.addnext(new_p)
+            para = Paragraph(new_p, last._parent)
+        _set_paragraph_text_preserve_style(para, line)
+        last = para
 
-    extra_start = first_idx + len(lines)
-    for idx in folder_indices[len(lines) :]:
-        if idx < len(doc.paragraphs):
-            _set_paragraph_text_preserve_style(doc.paragraphs[idx], "")
+    for extra in tree_paras[len(lines) :]:
+        _delete_paragraph(extra)
 
 
 def _apply_flat_folder_structure(doc: docx.Document) -> None:

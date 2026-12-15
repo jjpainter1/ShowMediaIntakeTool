@@ -383,6 +383,8 @@ export type IntakeFilePlan = {
   } | null
 }
 
+import type { PlanSummary, ResultSummary } from './intakeSummary'
+
 export type IntakeStaleFolder = {
   name: string
   path: string
@@ -396,6 +398,8 @@ export type IntakeScanResult = {
   scan_id: string
   plans: IntakeFilePlan[]
   stale_folders: IntakeStaleFolder[]
+  /** Totals and the can-proceed rule, worked out by the backend. */
+  summary?: PlanSummary
 }
 
 export type IntakeItemOutcome = {
@@ -415,6 +419,8 @@ export type IntakeExecuteResult = {
     copy_failures: { source_path: string; reason: string }[]
     waiting?: string[]
     items?: IntakeItemOutcome[]
+    /** File counts and bytes per outcome, worked out by the backend. */
+    summary?: ResultSummary
   }
   intake_log_path: string
   detail_log_path?: string

@@ -10,6 +10,7 @@ from modules.media_validation import codec_display_label, identify_codec
 from modules.filename_parser import FullMatch, NoMatch, PartialMatch, ParsedFilename
 from modules.file_stability import LEFT_IN_DROP
 from modules.intake import Action, ConflictInfo, ExecutionResult, FilePlan
+from modules.intake_summary import summarize_plans, summarize_result
 from modules.setup import StaleFolder
 from modules.show_report import DeliveryHistoryEntry, ShowSnapshot
 
@@ -310,6 +311,7 @@ def execution_result_to_dict(result: ExecutionResult) -> dict:
             }
             for item in result.items
         ],
+        "summary": summarize_result(result),
     }
 
 
@@ -328,6 +330,7 @@ def intake_scan_result_to_dict(
         "intake_mode": intake_mode,
         "scan_id": scan_id,
         "plans": [file_plan_to_dict(p, show_root) for p in plans],
+        "summary": summarize_plans(plans),
         "stale_folders": [stale_folder_to_dict(sf) for sf in stale_folders],
     }
 

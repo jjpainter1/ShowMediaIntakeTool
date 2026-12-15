@@ -24,6 +24,7 @@ import {
 } from '../lib/api'
 import { pickDeliverySource } from '../lib/folderPicker'
 import { formatFileSize } from '../lib/format'
+import { fileCountLabel, readPlanSummary, readResultSummary } from '../lib/intakeSummary'
 import { planMediaBadges, type MediaBadge } from '../lib/mediaBadges'
 import { getIntakeSourcePath, saveIntakeSourcePath } from '../lib/intakeSourceStorage'
 
@@ -56,7 +57,7 @@ function actionBadge(action: IntakeAction): { label: string; className: string }
     case 'ROUTE_TO_REVIEW':
       return { label: '✗ REVIEW', className: 'intake-badge-fail' }
     case 'SKIP_IDENTICAL':
-      return { label: '• SKIP', className: 'intake-badge-skip' }
+      return { label: '↷ SKIPPED – identical', className: 'intake-badge-skip' }
     case 'HOLD':
       return { label: 'WAIT', className: 'intake-badge-wait' }
   }
@@ -140,10 +141,6 @@ function conflictLabel(plan: IntakeFilePlan): string | null {
   return `${screen_prefix}_${slug}: ${active} (currently active) and ${incoming} (incoming)`
 }
 
-function planFileCount(plan: IntakeFilePlan): number {
-  return plan.sequence_paths?.length ?? 1
-}
-
 export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) {
   const [phase, setPhase] = useState<IntakePhase>('select')
   const [executeStarting, setExecuteStarting] = useState(false)
@@ -170,7 +167,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
   const [showConfig, setShowConfig] = useState<ShowConfigData | null>(null)
   const [copiedOpen, setCopiedOpen] = useState(true)
   const [reviewOpen, setReviewOpen] = useState(true)
-  const [skippedOpen, setSkippedOpen] = useState(false)
+  const [skippedOpen, setSkippedOpen] = useState<boolean | null>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
   const copyDoneRef = useRef(0)
 
@@ -231,16 +228,14 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
   const summary = useMemo(() => {
     const plans = scanResult?.plans ?? []
-    const copyPlans = plans.filter(
-      (p) => p.action === 'COPY' || p.action === 'COPY_WITH_WARNING',
-    )
-    const reviewPlans = plans.filter((p) => p.action === 'ROUTE_TO_REVIEW')
-    const skipPlans = plans.filter((p) => p.action === 'SKIP_IDENTICAL')
-    const holdPlans = plans.filter((p) => p.action === 'HOLD')
-    const copyBytes = copyPlans.reduce((sum, p) => sum + p.size_bytes, 0)
     const conflicts = plans.filter((p) => p.version_conflict)
-    return { copyPlans, reviewPlans, skipPlans, holdPlans, copyBytes, conflicts }
+    return { conflicts }
   }, [scanResult])
+
+  // The backend does the counting. The screen only shows it.
+  const planSummary = useMemo(() => readPlanSummary(scanResult?.summary), [scanResult])
+  const canProceed = planSummary ? planSummary.can_proceed : true
+  const proceedBlockedReason = planSummary?.proceed_blocked_reason ?? null
 
   const resetToSelect = useCallback(() => {
     setPhase('select')
@@ -293,6 +288,10 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     if (phase !== 'plan' || !scanResult || executeGuard.current) {
       return
     }
+    if (!canProceed) {
+      setError(proceedBlockedReason ?? 'Nothing to copy.')
+      return
+    }
     if (!scanResult.scan_id) {
       setError('This scan is no longer available. Run the scan again.')
       setScanResult(null)
@@ -304,11 +303,8 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     setError(null)
     setPhase('copying')
     setCopyLog([])
-    const actionable = scanResult.plans.filter(
-      (p) => p.action !== 'SKIP_IDENTICAL' && p.action !== 'HOLD',
-    )
-    const totalFiles = actionable.reduce((sum, plan) => sum + planFileCount(plan), 0)
-    const jobBytesTotal = actionable.reduce((sum, plan) => sum + plan.size_bytes, 0)
+    const totalFiles = planSummary ? planSummary.copy.files + planSummary.review.files : 0
+    const jobBytesTotal = planSummary ? planSummary.copy.bytes + planSummary.review.bytes : 0
     copyDoneRef.current = 0
     setCopyProgress({
       current: 0,
@@ -501,11 +497,18 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
               type="button"
               className="btn-primary"
               onClick={() => void handleExecute()}
-              disabled={executeStarting}
+              disabled={executeStarting || !canProceed}
+              title={proceedBlockedReason ?? undefined}
+              aria-describedby={proceedBlockedReason ? 'intake-proceed-reason' : undefined}
             >
               Proceed with Copy →
             </button>
           </div>
+          {proceedBlockedReason && (
+            <p id="intake-proceed-reason" className="intake-proceed-reason" role="status">
+              {proceedBlockedReason}
+            </p>
+          )}
         </header>
 
         {error && (
@@ -601,28 +604,32 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
           </section>
         )}
 
-        <footer className="intake-summary-bar">
-          <span>
-            {summary.copyPlans.length} file{summary.copyPlans.length === 1 ? '' : 's'} to copy (
-            {formatFileSize(summary.copyBytes)})
-          </span>
-          <span className="intake-summary-sep">·</span>
-          <span>
-            {summary.reviewPlans.length} file{summary.reviewPlans.length === 1 ? '' : 's'} to _REVIEW
-          </span>
-          <span className="intake-summary-sep">·</span>
-          <span>
-            {summary.skipPlans.length} to skip
-          </span>
-          {summary.holdPlans.length > 0 && (
-            <>
-              <span className="intake-summary-sep">·</span>
-              <span>
-                {summary.holdPlans.length} still being written
-              </span>
-            </>
-          )}
-        </footer>
+        {planSummary && (
+          <footer className="intake-summary-bar">
+            <span>
+              {fileCountLabel(planSummary.copy.files)} to copy ({formatFileSize(planSummary.copy.bytes)})
+            </span>
+            <span className="intake-summary-sep">·</span>
+            <span>{fileCountLabel(planSummary.review.files)} to _REVIEW</span>
+            <span className="intake-summary-sep">·</span>
+            <span
+              className={
+                planSummary.skip.files > 0
+                  ? 'intake-summary-skip intake-summary-skip-active'
+                  : 'intake-summary-skip'
+              }
+            >
+              ↷ {fileCountLabel(planSummary.skip.files)} skipped – identical
+              {planSummary.skip.files > 0 ? ' (' + formatFileSize(planSummary.skip.bytes) + ')' : ''}
+            </span>
+            {planSummary.hold.files > 0 && (
+              <>
+                <span className="intake-summary-sep">·</span>
+                <span>{fileCountLabel(planSummary.hold.files)} still being written</span>
+              </>
+            )}
+          </footer>
+        )}
       </div>
     )
   }
@@ -655,14 +662,8 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
     const reviewItems = items.filter((item) => item.outcome === 'routed_to_review')
     const skippedItems = items.filter((item) => item.outcome === 'skipped')
     const waitingItems = items.filter((item) => item.outcome === 'waiting')
-    const copiedBytes = copiedItems.reduce((sum, item) => {
-      const plan = scanResult.plans.find((candidate) => candidate.source_path === item.source)
-      if (!plan) {
-        return sum
-      }
-      const frames = plan.sequence_paths?.length ?? 1
-      return sum + Math.round(plan.size_bytes / frames)
-    }, 0)
+    const resultSummary = readResultSummary(executeResult.result.summary)
+    const skippedOpenNow = skippedOpen ?? skippedItems.length <= 25
 
     return (
       <div className="intake">
@@ -688,9 +689,41 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
           </button>
         </header>
 
+        {resultSummary && (
+          <div className="intake-result-stats" role="group" aria-label="Intake totals">
+            <div className="intake-result-stat intake-result-stat-copied">
+              <strong>{resultSummary.copied.files.toLocaleString('en-US')}</strong>
+              <span>copied · {formatFileSize(resultSummary.copied.bytes)}</span>
+            </div>
+            <div className="intake-result-stat intake-result-stat-skipped">
+              <strong>{resultSummary.skipped.files.toLocaleString('en-US')}</strong>
+              <span>↷ skipped – identical</span>
+            </div>
+            <div className="intake-result-stat intake-result-stat-review">
+              <strong>{resultSummary.review.files.toLocaleString('en-US')}</strong>
+              <span>to _REVIEW</span>
+            </div>
+            {resultSummary.waiting.files > 0 && (
+              <div className="intake-result-stat intake-result-stat-waiting">
+                <strong>{resultSummary.waiting.files.toLocaleString('en-US')}</strong>
+                <span>still being written</span>
+              </div>
+            )}
+            {resultSummary.failed.files > 0 && (
+              <div className="intake-result-stat intake-result-stat-failed">
+                <strong>{resultSummary.failed.files.toLocaleString('en-US')}</strong>
+                <span>failed</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {result.copied.length > 0 && (
           <ResultsSection
-            title={`✓ ${result.copied.length} files copied · ${formatFileSize(copiedBytes)} total`}
+            title={
+              '✓ ' + fileCountLabel(result.copied.length) + ' copied' +
+              (resultSummary ? ' · ' + formatFileSize(resultSummary.copied.bytes) + ' total' : '')
+            }
             tone="success"
             open={copiedOpen}
             onToggle={() => setCopiedOpen((v) => !v)}
@@ -707,7 +740,9 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
         {result.routed_to_review.length > 0 && (
           <ResultsSection
-            title={`▲ ${result.routed_to_review.length} files routed to _REVIEW · require manual inspection`}
+            title={
+              '▲ ' + fileCountLabel(result.routed_to_review.length) + ' routed to _REVIEW · require manual inspection'
+            }
             tone="danger"
             open={reviewOpen}
             onToggle={() => setReviewOpen((v) => !v)}
@@ -754,14 +789,15 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
         {skippedItems.length > 0 && (
           <ResultsSection
-            title={`• ${skippedItems.length} files skipped (already present)`}
-            tone="muted"
-            open={skippedOpen}
-            onToggle={() => setSkippedOpen((v) => !v)}
+            title={'↷ ' + fileCountLabel(skippedItems.length) + ' skipped – identical file already in the show folder'}
+            tone="skip"
+            open={skippedOpenNow}
+            onToggle={() => setSkippedOpen(!skippedOpenNow)}
           >
-            <ul className="intake-results-list intake-results-muted">
+            <ul className="intake-results-list intake-results-skip-list">
               {skippedItems.map((item) => (
                 <li key={`${item.source}-${item.destination}`}>
+                  <span className="intake-badge intake-badge-skip">↷ SKIPPED – identical</span>
                   <span>{fileNameOf(item.destination)}</span>
                   {item.reason && <p className="intake-sub-info">{item.reason}</p>}
                 </li>
@@ -921,7 +957,11 @@ function PlanTableRows({
   )
   return (
     <>
-      <tr className="intake-row-main">
+      <tr
+        className={
+          plan.action === 'SKIP_IDENTICAL' ? 'intake-row-main intake-row-skip' : 'intake-row-main'
+        }
+      >
         <td>
           <span className={`intake-badge ${badge.className}`}>{badge.label}</span>
         </td>
@@ -979,7 +1019,7 @@ function ResultsSection({
   children,
 }: {
   title: string
-  tone: 'success' | 'danger' | 'muted'
+  tone: 'success' | 'danger' | 'muted' | 'skip'
   open: boolean
   onToggle: () => void
   children: ReactNode

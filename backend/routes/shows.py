@@ -19,6 +19,7 @@ from modules.config import (
     migrate_v1_config,
     read_config_dict,
     save_config,
+    screen_issues,
 )
 from modules.dashboard_files import list_screen_file_details
 from modules.recent_shows import add_or_update, load_recent_shows, set_dashboard_view
@@ -90,6 +91,11 @@ class PreviewRangeBody(BaseModel):
     resolution: str = ""
     framerate: float | None = None
     codecs: list[str] = Field(default_factory=list)
+
+
+class ValidateScreensBody(BaseModel):
+    screens: list = Field(default_factory=list)
+    intake_mode: str = "routed"
 
 
 def _resolve_show_root(path: str) -> Path:
@@ -369,3 +375,19 @@ def preview_screen_range(body: PreviewRangeBody) -> dict:
         preview["skip_count"],
     )
     return preview
+
+
+@router.post("/shows/screens/validate")
+def validate_screens(body: ValidateScreensBody) -> dict:
+    """Check a screen list with the same rules a save uses.
+
+    The Config editor calls this while the operator types. Client-only keys
+    such as uid are ignored.
+    """
+    try:
+        issues = screen_issues(body.screens, intake_mode=body.intake_mode)
+    except Exception as exc:
+        raise _screen_editor_error(exc, "checking the screen list") from exc
+    errors = [issue.as_dict() for issue in issues if issue.level == "error"]
+    warnings = [issue.as_dict() for issue in issues if issue.level == "warning"]
+    return {"ok": not errors, "errors": errors, "warnings": warnings}

@@ -20,12 +20,16 @@ from fastapi import HTTPException
 
 from backend.routes.shows import next_screen_token, preview_screen_range
 from backend.routes.shows import NextTokenBody, PreviewRangeBody
+from backend.routes.shows import ValidateScreensBody, validate_screens
 from modules.config import (
+    FRAMERATE_RANGE_MESSAGE,
+    MAX_SCREENS_TO_CHECK,
     FILENAME_SAFE,
     SCREEN_ID_TOO_LONG,
     ConfigInvalidError,
     load_config,
     save_config,
+    screen_issues,
     validate_config,
 )
 from modules.logsetup import unexpected_error_message
@@ -413,6 +417,148 @@ def test_id_length_resolution_bounds_and_newline() -> None:
     print("PASS  screen ids stay within 64 characters and resolutions stay in range")
 
 
+def _refusal(data: dict) -> str:
+    try:
+        validate_config(data)
+    except ConfigInvalidError as exc:
+        return str(exc)
+    raise AssertionError("config should have been refused")
+
+
+def test_live_check_flags_every_duplicate_row() -> None:
+    screens = [
+        {"id": "SCR01", "name": "A", "resolution": "1920x1080"},
+        {"id": "SCR02", "name": "B", "resolution": "1920x1080"},
+        {"id": "SCR01", "name": "C", "resolution": "1920x1080"},
+        {"id": "scr02", "name": "D", "resolution": "1920x1080"},
+    ]
+    issues = [issue for issue in screen_issues(screens) if issue.level == "error"]
+    by_row = {(issue.index, issue.field): issue.message for issue in issues}
+    assert by_row[(0, "id")] == "Duplicate screen id: 'SCR01'"
+    assert by_row[(2, "id")] == "Duplicate screen id: 'SCR01'"
+    assert by_row[(1, "id")] == "SCR02 and scr02 would share a folder on Windows. Rename one."
+    assert by_row[(3, "id")] == by_row[(1, "id")]
+    assert [issue.index for issue in issues] == sorted(issue.index for issue in issues)
+    # A third copy flags itself and does not repeat the first row.
+    triple = screens[:3] + [{"id": "SCR01", "name": "E"}]
+    rows = [i.index for i in screen_issues(triple) if i.level == "error"]
+    assert rows == [0, 2, 3], rows
+    print("PASS  the live check marks every row that shares an id")
+
+
+def test_live_check_and_save_agree() -> None:
+    cases = [
+        [{"id": "SCR01", "name": "A"}, {"id": "SCR01", "name": "B"}],
+        [{"id": "SCR01", "name": "A"}, {"id": "scr01", "name": "B"}],
+        [{"id": "SCR 1", "name": "A"}],
+        [{"id": "SCR01", "name": "Bad name"}],
+        [{"id": "SCR01", "name": "A", "resolution": "1920"}],
+        [{"id": "SCR01", "name": "A", "resolution": "0x1080"}],
+        [{"id": "SCR01", "name": "A", "expected_specs": {
+            "framerate": 2997, "color_space": None, "color_range": None,
+            "audio_sample_rate": None, "audio_channels": None}}],
+    ]
+    for screens in cases:
+        first = next(i for i in screen_issues(screens) if i.level == "error")
+        assert _refusal(_valid_config(screens)) == first.message, screens
+    print("PASS  a save refuses with the first problem the live check shows")
+
+
+def test_blank_name_is_a_warning_only() -> None:
+    screens = [
+        {"id": "SCR01", "name": "", "resolution": "1920x1080"},
+        {"id": "SCR02", "resolution": "1920x1080"},
+        {"id": "SCR03", "name": "   ", "resolution": "1920x1080"},
+        {"id": "SCR04", "name": "Left", "resolution": "1920x1080"},
+    ]
+    issues = screen_issues(screens)
+    assert all(issue.level == "warning" for issue in issues)
+    assert [(i.index, i.field) for i in issues] == [(0, "name"), (1, "name"), (2, "name")]
+    assert issues[0].message == (
+        "No display name. That's fine; the spec sheet leaves it blank."
+    )
+    validate_config(_valid_config(screens[:2] + screens[3:]))
+    # A blank id is an error, and no name warning is added for that row.
+    blank = screen_issues([{"id": "", "name": ""}])
+    assert [(i.index, i.field, i.level) for i in blank] == [(0, "id", "error")]
+    assert blank[0].message == "Screen 1 needs an id, like SCR01."
+    bad_id = screen_issues([{"id": "SCR 1", "name": ""}])
+    assert [(i.field, i.level) for i in bad_id] == [("id", "error")], bad_id
+    print("PASS  a missing display name is flagged without blocking a save")
+
+
+def test_validate_route() -> None:
+    body = ValidateScreensBody(
+        screens=[
+            {"uid": "abc", "id": "SCR01", "name": "A", "resolution": "1920x1080"},
+            {"uid": "def", "id": "SCR01", "name": "", "resolution": "1920x1080"},
+        ]
+    )
+    result = validate_screens(body)
+    assert result["ok"] is False
+    assert [e["index"] for e in result["errors"]] == [0, 1]
+    assert all(e["field"] == "id" and e["level"] == "error" for e in result["errors"])
+    assert result["warnings"] == [
+        {
+            "index": 1,
+            "field": "name",
+            "message": "No display name. That's fine; the spec sheet leaves it blank.",
+            "level": "warning",
+        }
+    ]
+    clean = validate_screens(ValidateScreensBody(screens=[{"id": "SCR01", "name": "A"}]))
+    assert clean == {"ok": True, "errors": [], "warnings": []}
+    rows = validate_screens(ValidateScreensBody(screens=["SCR01", None]))
+    assert [e["message"] for e in rows["errors"]] == [
+        "screens[0] must be an object",
+        "screens[1] must be an object",
+    ]
+    flat = validate_screens(ValidateScreensBody(screens=[], intake_mode="flat"))
+    assert flat["errors"][0]["message"] == "Add at least one screen for flat intake mode."
+    assert flat["errors"][0]["index"] is None
+    huge = validate_screens(
+        ValidateScreensBody(screens=[{"id": "S"}] * (MAX_SCREENS_TO_CHECK + 1))
+    )
+    assert huge["errors"][0]["message"] == f"A show can have at most {MAX_SCREENS_TO_CHECK} screens."
+    with patch("backend.routes.shows.screen_issues", side_effect=RuntimeError("boom")):
+        try:
+            validate_screens(ValidateScreensBody(screens=[]))
+        except HTTPException as exc:
+            assert exc.status_code == 400
+            assert exc.detail == unexpected_error_message("checking the screen list")
+        else:
+            raise AssertionError("an unexpected error should be a plain 400")
+    print("PASS  the validate route returns errors and warnings per row")
+
+
+def test_framerate_cap() -> None:
+    for rate in (0, 0.5, 241, 2997, float("nan"), float("inf")):
+        data = _valid_config()
+        data["expected_specs"]["framerate"] = rate
+        assert _refusal(data) == FRAMERATE_RANGE_MESSAGE, rate
+    for rate in (1, 23.976, 29.97, 59.94, 240, None):
+        data = _valid_config()
+        data["expected_specs"]["framerate"] = rate
+        validate_config(data)
+    data = _valid_config()
+    data["expected_specs"]["framerate"] = True
+    assert "must be a number" in _refusal(data)
+    per_screen = _valid_config(
+        [{"id": "SCR01", "name": "A", "expected_specs": {
+            "framerate": 300, "color_space": None, "color_range": None,
+            "audio_sample_rate": None, "audio_channels": None}}]
+    )
+    per_screen["output_specs"] = {"mode": "per_screen"}
+    assert _refusal(per_screen) == FRAMERATE_RANGE_MESSAGE
+    try:
+        preview_range([], "SCR01", "SCR02", "1920x1080", 241, [])
+    except ScreenEditorError as exc:
+        assert exc.message == FRAMERATE_RANGE_MESSAGE
+    else:
+        raise AssertionError("bulk add should use the same frame rate cap")
+    print("PASS  frame rates outside 1 to 240 are refused in plain English")
+
+
 def main() -> None:
     test_next_token_increments_and_skips()
     test_next_token_refuses_bad_source()
@@ -427,6 +573,11 @@ def main() -> None:
     test_route_hides_unexpected_errors()
     test_casefold_skip_and_save()
     test_id_length_resolution_bounds_and_newline()
+    test_live_check_flags_every_duplicate_row()
+    test_live_check_and_save_agree()
+    test_blank_name_is_a_warning_only()
+    test_validate_route()
+    test_framerate_cap()
     print("All screen editor tests passed.")
 
 

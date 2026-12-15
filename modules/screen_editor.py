@@ -13,6 +13,7 @@ from modules.config import (
     FILENAME_SAFE,
     MAX_SCREEN_ID_LENGTH,
     SCREEN_ID_TOO_LONG,
+    framerate_problem,
     parse_resolution,
     resolution_problem,
     windows_screen_folder_clash,
@@ -22,7 +23,6 @@ _TOKEN_RE = re.compile(r"^(.*?)(\d+)$")
 _CODEC_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _MAX_ATTEMPTS = 10000
 _MAX_RANGE = 200
-_MAX_FPS = 240
 
 
 class ScreenEditorError(Exception):
@@ -159,12 +159,9 @@ def _canonical_resolution(resolution: object) -> tuple[str, dict | None]:
 def _framerate(value: object) -> int | float | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ScreenEditorError("Frame rate has to be a number from 1 to 240.")
-    if value != value or value in (float("inf"), float("-inf")):
-        raise ScreenEditorError("Frame rate has to be a number from 1 to 240.")
-    if value < 1 or value > _MAX_FPS:
-        raise ScreenEditorError("Frame rate has to be a number from 1 to 240.")
+    problem = framerate_problem(value)
+    if problem:
+        raise ScreenEditorError(problem)
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value

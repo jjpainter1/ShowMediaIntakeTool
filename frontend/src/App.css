@@ -2027,6 +2027,55 @@ code {
   font-size: 0.75rem;
 }
 
+.config-field-warning {
+  color: #e8d060;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.field input.is-invalid,
+.field select.is-invalid,
+.config-spec-custom-input.is-invalid {
+  border-color: #e06666;
+  box-shadow: 0 0 0 1px #e06666;
+}
+
+.field input.is-missing {
+  border-color: #8a7a34;
+  border-style: dashed;
+}
+
+.config-save-summary {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #6a3030;
+  border-left: 3px solid #e06666;
+  border-radius: 8px;
+  background: #2a1a1a;
+  color: #f0b0b0;
+  font-size: 0.85rem;
+}
+
+.config-save-summary.is-note {
+  border-color: #5a5230;
+  border-left-color: #e8d060;
+  background: #26241a;
+  color: #e8d9a0;
+}
+
+.config-save-summary ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.15rem;
+}
+
+.config-save-summary .config-link-btn {
+  justify-self: start;
+}
+
 .config-preset-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2072,14 +2121,28 @@ code {
 
 .config-spec-field {
   display: grid;
+  /* label, select, slot: the same three rows in every column */
+  grid-template-rows: auto auto minmax(2.4rem, auto);
+  align-content: start;
   gap: 0.35rem;
-  min-height: 5.5rem;
+}
+
+/* Only the label text opens the dropdown, not the empty space beside it. */
+.config-spec-label {
+  justify-self: start;
+  cursor: pointer;
 }
 
 .config-spec-slot {
   min-height: 2.4rem;
   display: flex;
   align-items: flex-start;
+}
+
+.config-spec-custom {
+  display: grid;
+  gap: 0.25rem;
+  width: 100%;
 }
 
 .config-spec-slot-hint {
@@ -2647,4 +2710,531 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Screens editor                                                             */
+/* -------------------------------------------------------------------------- */
+
+.screens-editor {
+  --screen-bg: #242424;
+  /* Card fill: one small step from the panel (#242424) toward the page (#1a1a1a). */
+  --screen-card-bg: #212121;
+  /* How much of the card's accent color tints its background. */
+  --screen-card-tint-opacity: 0.1;
+  --screen-bg-raised: #2c2c2c;
+  --screen-border: #3a3a3a;
+  --screen-text: #dce4ee;
+  --screen-muted: #9a9d9f;
+  --screen-accent: #5aacda;
+  --screen-focus: #7cc4ea;
+  --screen-danger: #f08080;
+  --screen-danger-bg: #3a2020;
+  --screen-danger-bg-hover: #4a2828;
+  --screen-ok: #7fd47f;
+  --screen-warn: #e8d060;
+  --screen-warn-bg: #2a2818;
+  --screen-stage: #141414;
+  --screen-grid: rgba(90, 172, 218, 0.16);
+  --screen-panel: #1a3a52;
+  --screen-panel-edge: #5aacda;
+  --screen-panel-shine: rgba(255, 255, 255, 0.2);
+  display: grid;
+  gap: 0.85rem;
+}
+
+.screens-editor :focus-visible {
+  outline: 2px solid var(--screen-focus);
+  outline-offset: 2px;
+}
+
+.screens-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+/* The lead text gives way so Add, Bulk add, and Sort stay on its right. */
+.screens-editor-header .config-screens-lead {
+  flex: 1 1 24rem;
+  min-width: 0;
+}
+
+.screens-editor-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.screens-sort {
+  position: relative;
+}
+
+.screens-sort-menu {
+  position: absolute;
+  top: calc(100% + 0.3rem);
+  right: 0;
+  z-index: 5;
+  display: grid;
+  min-width: 12.5rem;
+  padding: 0.3rem;
+  background: #2b2b2b;
+  border: 1px solid var(--screen-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.screens-sort-menu button {
+  background: transparent;
+  color: var(--screen-text);
+  border: 0;
+  border-radius: 5px;
+  padding: 0.45rem 0.65rem;
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.screens-sort-menu button:hover,
+.screens-sort-menu button:focus-visible {
+  background: #3a3a3a;
+}
+
+.screens-editor .screen-list {
+  position: relative;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.screens-editor .screen-card {
+  --card-accent: var(--screen-accent);
+  position: relative;
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.85rem 0.9rem 0.95rem 1.15rem;
+  background-color: var(--screen-card-bg);
+  background-image: linear-gradient(var(--screen-card-tint), var(--screen-card-tint));
+  --screen-card-tint: rgb(from var(--card-accent) r g b / var(--screen-card-tint-opacity));
+  border: 1px solid var(--screen-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* The per-screen accent: a stripe on the card that matches its preview. */
+.screens-editor .screen-card::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--card-accent);
+  opacity: 0.85;
+}
+
+.screens-editor .screen-card.has-error {
+  border-color: #6a3030;
+}
+
+
+.screens-editor .screen-card.is-just-moved-a {
+  animation: screen-card-flash-a 1.2s ease-out;
+}
+
+.screens-editor .screen-card.is-just-moved-b {
+  animation: screen-card-flash-b 1.2s ease-out;
+}
+
+/* Two identical keyframes so a second move of the same card replays the flash. */
+@keyframes screen-card-flash-a {
+  0%,
+  25% {
+    background-color: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+  100% {
+    background-color: var(--screen-card-bg);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes screen-card-flash-b {
+  0%,
+  25% {
+    background-color: color-mix(in srgb, var(--card-accent) 22%, var(--screen-card-bg));
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+  100% {
+    background-color: var(--screen-card-bg);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screens-editor .screen-card.is-just-moved-a,
+  .screens-editor .screen-card.is-just-moved-b {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--card-accent);
+  }
+
+  .screens-editor .screen-card {
+    transition: none !important;
+  }
+}
+
+.screens-editor .screen-card.is-dragging {
+  opacity: 0.72;
+  border-color: var(--screen-accent);
+}
+
+.screens-editor .screen-card.is-drop-target {
+  box-shadow: inset 0 3px 0 var(--screen-accent);
+}
+
+.screen-card-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.screen-drag-handle {
+  width: 2rem;
+  height: 2rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--screen-border);
+  background: var(--screen-bg-raised);
+  color: var(--screen-muted);
+  cursor: grab;
+  touch-action: none;
+  letter-spacing: -0.12em;
+  font-size: 0.85rem;
+}
+
+.screen-drag-handle:active {
+  cursor: grabbing;
+}
+
+.screen-card-title {
+  font-size: 0.95rem;
+  letter-spacing: 0.02em;
+  color: var(--screen-text);
+}
+
+.screen-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-left: auto;
+}
+
+.screen-card-actions button,
+.screen-undo button {
+  background: var(--screen-bg-raised);
+  color: var(--screen-text);
+  border: 1px solid var(--screen-border);
+  border-radius: 6px;
+  padding: 0.35rem 0.65rem;
+  font: inherit;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.screen-card-actions button:hover:not(:disabled),
+.screen-undo button:hover {
+  border-color: var(--screen-accent);
+}
+
+.screen-card-actions .screen-delete {
+  color: var(--screen-danger);
+  background: var(--screen-danger-bg);
+  border-color: transparent;
+}
+
+.screen-card-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.screen-card-fields {
+  flex: 1 1 28rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  align-items: start;
+  gap: 0.65rem;
+}
+
+/* A note under one input must not push the others down or spill sideways. */
+.screen-card-fields > .field {
+  min-width: 0;
+  align-content: start;
+}
+
+.screen-card-fields .config-field-error,
+.screen-card-fields .config-field-warning {
+  overflow-wrap: anywhere;
+}
+
+.aspect-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 15rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--screen-stage);
+  border: 1px solid var(--screen-border);
+  border-radius: 8px;
+}
+
+.aspect-card-stage {
+  width: 128px;
+  height: 72px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--screen-border);
+  background-color: var(--screen-stage);
+  background-image:
+    linear-gradient(to right, var(--screen-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--screen-grid) 1px, transparent 1px);
+  background-size: 16px 16px, 16px 16px;
+}
+
+.aspect-card-screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--screen-panel);
+  background-image: linear-gradient(180deg, var(--screen-panel-shine), transparent 46%);
+  border: 1px solid var(--screen-panel-edge);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Screen ID, with the display name under it, centered in the preview rectangle.
+   previewLabel.ts scales it down when it would not fit. */
+.aspect-card-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: none;
+  white-space: nowrap;
+  line-height: 1.1;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+}
+
+.aspect-card-label-id {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.aspect-card-label-name {
+  font-size: 0.58rem;
+  opacity: 0.82;
+}
+
+.aspect-card-placeholder {
+  width: 36px;
+  height: 20px;
+  border: 1px dashed var(--screen-border);
+  border-radius: 2px;
+}
+
+.aspect-card-meta {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.aspect-card-res {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 0.92rem;
+  color: var(--screen-text);
+}
+
+.aspect-card-ratio {
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  color: var(--screen-accent);
+}
+
+.aspect-card-wait,
+.screen-empty,
+.screen-codec-note,
+.screen-codec-empty {
+  margin: 0;
+  color: var(--screen-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.screen-empty {
+  padding: 1rem;
+  border: 1px dashed var(--screen-border);
+  border-radius: 10px;
+  background: var(--screen-bg);
+}
+
+.screen-notice {
+  margin: 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.screen-notice-error {
+  background: var(--screen-danger-bg);
+  color: var(--screen-danger);
+  border: 1px solid var(--screen-danger);
+}
+
+.screen-undo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  background: var(--screen-warn-bg);
+  color: var(--screen-warn);
+  border: 1px solid var(--screen-warn);
+  font-size: 0.85rem;
+}
+
+.screen-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.screens-editor .btn-danger {
+  background: var(--screen-danger-bg);
+  color: var(--screen-danger);
+  border: 1px solid var(--screen-danger);
+}
+
+.screens-editor .btn-danger:hover:not(:disabled) {
+  background: var(--screen-danger-bg-hover);
+}
+
+.screen-bulk-modal {
+  width: min(640px, 100%);
+  max-height: calc(100vh - 2rem);
+  overflow: auto;
+}
+
+.screen-bulk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem;
+}
+
+.screen-codec-block {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.screen-codec-label {
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--screen-muted);
+}
+
+.screen-codec-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.screen-codec-list li {
+  padding: 0.2rem 0.5rem;
+  border-radius: 999px;
+  background: var(--screen-bg);
+  border: 1px solid var(--screen-border);
+  color: var(--screen-text);
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 0.75rem;
+}
+
+.screen-preview {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.screen-preview-summary {
+  margin: 0;
+  color: var(--screen-text);
+  font-size: 0.85rem;
+}
+
+.screen-preview-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+  max-height: 22rem;
+  overflow: auto;
+}
+
+.screen-preview-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  background: var(--screen-stage);
+  color: var(--screen-text);
+  font-size: 0.8rem;
+}
+
+.screen-preview-list li.is-skipped {
+  background: var(--screen-warn-bg);
+  color: var(--screen-warn);
+}
+
+.screen-preview-id {
+  font-family: Consolas, 'Courier New', monospace;
+}
+
+@media (max-width: 760px) {
+  .screen-card-actions {
+    margin-left: 0;
+  }
+
+  .aspect-card {
+    width: 100%;
+  }
 }

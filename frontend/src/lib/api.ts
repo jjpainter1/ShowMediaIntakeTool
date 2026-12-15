@@ -755,6 +755,8 @@ export type ShowConfigData = {
   expected_codecs: string[]
   preferred_codecs: string[]
   screens: {
+    /** Client-only key for the screens editor. Never written to show_config.json. */
+    uid?: string
     id: string
     name?: string
     resolution?: string
@@ -799,8 +801,79 @@ export type PresetData = {
   source: string
 }
 
+export type ScreenRangeRow = {
+  id: string
+  exists: boolean
+  skipped: boolean
+  reason: string
+}
+
+export type ScreenAspect = {
+  width: number
+  height: number
+  label: string
+}
+
+export type ScreenRangePreview = {
+  resolution: string
+  aspect: ScreenAspect | null
+  framerate: number | null
+  codecs: string[]
+  rows: ScreenRangeRow[]
+  create_count: number
+  skip_count: number
+}
+
 export function fetchShowConfig(path: string): Promise<ShowConfigData> {
   return apiRequest<ShowConfigData>(`/api/shows/config?path=${encodeURIComponent(path)}`)
+}
+
+export function suggestNextScreenToken(
+  existingIds: string[],
+  sourceId: string,
+): Promise<{ token: string }> {
+  return apiRequest('/api/shows/screens/next-token', {
+    method: 'POST',
+    body: JSON.stringify({ existing_ids: existingIds, source_id: sourceId }),
+  })
+}
+
+export function previewScreenRange(body: {
+  existing_ids: string[]
+  start: string
+  end: string
+  resolution: string
+  framerate: number | null
+  codecs: string[]
+}): Promise<ScreenRangePreview> {
+  return apiRequest('/api/shows/screens/preview-range', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export type ScreenIssue = {
+  index: number | null
+  field: 'id' | 'name' | 'resolution' | 'specs' | 'screens'
+  message: string
+  level: 'error' | 'warning'
+}
+
+export type ScreenValidation = {
+  ok: boolean
+  errors: ScreenIssue[]
+  warnings: ScreenIssue[]
+}
+
+/** Check screens with the same Python rules a save uses. */
+export function validateScreenList(body: {
+  screens: ShowConfigData['screens']
+  intake_mode: string
+}): Promise<ScreenValidation> {
+  return apiRequest('/api/shows/screens/validate', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 export function saveShowConfig(

@@ -10,7 +10,16 @@ from modules.filename_parser import ALLOWED_TOKENS, DEFAULT_TOKENS, ROUTING_TOKE
 from modules.media_formats import ExpectedMediaConfig, normalize_extension, parse_expected_media
 
 # Only letters, digits, hyphens, underscores — no spaces or special characters.
-FILENAME_SAFE = re.compile(r"^[A-Za-z0-9_-]+$")
+# \Z (not $) so a trailing newline does not count as the end of the id.
+FILENAME_SAFE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+MAX_SCREEN_ID_LENGTH = 64
+MAX_RESOLUTION_SIDE = 32768
+SCREEN_ID_TOO_LONG = "Screen ids can be at most 64 characters."
+RESOLUTION_BOUNDS_MESSAGE = "Resolution width and height have to be from 1 to 32768."
+MIN_FRAMERATE = 1
+MAX_FRAMERATE = 240
+FRAMERATE_RANGE_MESSAGE = "Frame rate has to be a number from 1 to 240."
+MAX_SCREENS_TO_CHECK = 5000
 
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -167,14 +176,73 @@ class ShowConfig:
 # Validation
 # ---------------------------------------------------------------------------
 
+def windows_screen_folder_clash(kept: str, other: str) -> str:
+    """Sentence for two ids that would be one folder on Windows."""
+    return f"{kept} and {other} would share a folder on Windows. Rename one."
+
+
+def _resolution_side(text: str) -> int | None:
+    """Parse one side without calling int() on a multi-thousand-digit string.
+
+    A side with more significant digits than 32768 is out of range. None means
+    that, not a malformed size.
+    """
+    significant = text.lstrip("0") or "0"
+    if len(significant) > len(str(MAX_RESOLUTION_SIDE)):
+        return None
+    return int(significant)
+
+
+def resolution_bounds_message(width: int, height: int) -> str | None:
+    """None when both sides are from 1 to 32768."""
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, int)
+        or not isinstance(height, int)
+        or width < 1
+        or height < 1
+        or width > MAX_RESOLUTION_SIDE
+        or height > MAX_RESOLUTION_SIDE
+    ):
+        return RESOLUTION_BOUNDS_MESSAGE
+    return None
+
+
+def resolution_problem(text: str) -> str | None:
+    """None when text is a usable size. A sentence when it is not.
+
+    Blank text is the caller's concern. A size that parses but is outside
+    1 to 32768, including a side too long to convert, uses the bounds sentence.
+    """
+    match = _RESOLUTION_PARSE_RE.match(text.strip())
+    if not match:
+        return "Resolution should look like 1920x1080."
+    width = _resolution_side(match.group(1))
+    height = _resolution_side(match.group(2))
+    if width is None or height is None:
+        return RESOLUTION_BOUNDS_MESSAGE
+    return resolution_bounds_message(width, height)
+
+
 def parse_resolution(text: str | None) -> tuple[int, int] | None:
-    """Parse ``1920x1080``, ``1920X1080``, or ``1920×1080`` (spaces allowed)."""
+    """Parse ``1920x1080``, ``1920X1080``, or ``1920×1080`` (spaces allowed).
+
+    Returns None for a malformed size and for a side past 32768, so a huge
+    digit string is never passed to int().
+    """
     if text is None:
+        return None
+    if resolution_problem(str(text)):
         return None
     match = _RESOLUTION_PARSE_RE.match(str(text))
     if not match:
         return None
-    return int(match.group(1)), int(match.group(2))
+    width = _resolution_side(match.group(1))
+    height = _resolution_side(match.group(2))
+    if width is None or height is None:
+        return None
+    return width, height
 
 
 def resolution_scan_error(config: ShowConfig) -> str | None:
@@ -186,6 +254,19 @@ def resolution_scan_error(config: ShowConfig) -> str | None:
                 f'Can\'t scan: screen {screen.id} has resolution "{screen.resolution}", '
                 "which isn't valid. Fix it in Config > Screens (it should look like 1920x1080)."
             )
+    return None
+
+
+def framerate_problem(value: object) -> str | None:
+    """None when value is unset or a frame rate from 1 to 240. A sentence when not."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return FRAMERATE_RANGE_MESSAGE
+    if value != value or value in (float("inf"), float("-inf")):
+        return FRAMERATE_RANGE_MESSAGE
+    if value < MIN_FRAMERATE or value > MAX_FRAMERATE:
+        return FRAMERATE_RANGE_MESSAGE
     return None
 
 
@@ -218,8 +299,14 @@ def _validate_spec_overrides(specs: dict, label: str) -> None:
     for field in _SPEC_OVERRIDE_FIELDS:
         if field not in specs:
             raise ConfigInvalidError(f"Missing required field: '{label}.{field}'")
-    if specs["framerate"] is not None and not isinstance(specs["framerate"], (int, float)):
+    framerate = specs["framerate"]
+    if framerate is not None and (
+        isinstance(framerate, bool) or not isinstance(framerate, (int, float))
+    ):
         raise ConfigInvalidError(f"Field '{label}.framerate' must be a number or null")
+    problem = framerate_problem(framerate)
+    if problem:
+        raise ConfigInvalidError(problem)
     if specs["audio_sample_rate"] is not None and not isinstance(specs["audio_sample_rate"], int):
         raise ConfigInvalidError(f"Field '{label}.audio_sample_rate' must be an integer or null")
     if specs["audio_channels"] is not None and not isinstance(specs["audio_channels"], int):
@@ -487,6 +574,146 @@ def _validate_filename_convention(data: dict) -> None:
             )
 
 
+@dataclass(frozen=True)
+class ScreenIssue:
+    """One problem with the screen list.
+
+    index is the row (0-based), or None for the list as a whole. field is
+    "id", "name", "resolution", "specs", or "screens". level "error" blocks a
+    save; "warning" is shown and does not.
+    """
+
+    index: int | None
+    field: str
+    message: str
+    level: str = "error"
+
+    def as_dict(self) -> dict:
+        return {
+            "index": self.index,
+            "field": self.field,
+            "message": self.message,
+            "level": self.level,
+        }
+
+
+def screen_issues(
+    screens: object,
+    *,
+    intake_mode: object = "routed",
+    for_save: bool = True,
+) -> list[ScreenIssue]:
+    """Every problem in a screen list, errors first in row order, then warnings.
+
+    validate_config raises the first error. The Config editor shows them all
+    while the operator types, so the two never disagree.
+    """
+    if not isinstance(screens, list):
+        return [ScreenIssue(None, "screens", "Field 'screens' must be an array")]
+    if len(screens) > MAX_SCREENS_TO_CHECK:
+        return [
+            ScreenIssue(
+                None,
+                "screens",
+                f"A show can have at most {MAX_SCREENS_TO_CHECK} screens.",
+            )
+        ]
+
+    errors: list[ScreenIssue] = []
+    warnings: list[ScreenIssue] = []
+    first_row: dict[str, tuple[int, str]] = {}
+    flagged_first: set[int] = set()
+
+    for i, screen in enumerate(screens):
+        if not isinstance(screen, dict):
+            errors.append(ScreenIssue(i, "screens", f"screens[{i}] must be an object"))
+            continue
+
+        raw_id = screen.get("id")
+        screen_id = "" if raw_id is None else str(raw_id)
+        id_usable = False
+        if not screen_id.strip():
+            errors.append(
+                ScreenIssue(i, "id", f"Screen {i + 1} needs an id, like SCR01.")
+            )
+        elif len(screen_id) > MAX_SCREEN_ID_LENGTH:
+            errors.append(ScreenIssue(i, "id", SCREEN_ID_TOO_LONG))
+        elif FILENAME_SAFE.fullmatch(screen_id) is None:
+            errors.append(
+                ScreenIssue(
+                    i,
+                    "id",
+                    f"Screen id {screen_id!r} has invalid characters. "
+                    "Use letters, digits, hyphens, and underscores.",
+                )
+            )
+        else:
+            id_usable = True
+            folded = screen_id.casefold()
+            previous = first_row.get(folded)
+            if previous is None:
+                first_row[folded] = (i, screen_id)
+            else:
+                prev_index, prev_id = previous
+                if prev_id == screen_id:
+                    message = f"Duplicate screen id: '{screen_id}'"
+                else:
+                    message = windows_screen_folder_clash(prev_id, screen_id)
+                if prev_index not in flagged_first:
+                    flagged_first.add(prev_index)
+                    errors.append(ScreenIssue(prev_index, "id", message))
+                errors.append(ScreenIssue(i, "id", message))
+
+        name = screen.get("name")
+        if name is not None and str(name).strip() and FILENAME_SAFE.fullmatch(str(name)) is None:
+            errors.append(
+                ScreenIssue(
+                    i,
+                    "name",
+                    f"Display name {str(name)!r} has invalid characters. "
+                    "Use letters, digits, hyphens, and underscores.",
+                )
+            )
+        elif id_usable and not (isinstance(name, str) and name.strip()):
+            warnings.append(
+                ScreenIssue(
+                    i,
+                    "name",
+                    "No display name. That's fine; the spec sheet leaves it blank.",
+                    level="warning",
+                )
+            )
+
+        resolution = screen.get("resolution")
+        if resolution:
+            res = str(resolution)
+            if not _RESOLUTION_RE.match(res):
+                errors.append(
+                    ScreenIssue(
+                        i,
+                        "resolution",
+                        f"Resolution {res!r} should look like 1920x1080.",
+                    )
+                )
+            elif resolution_problem(res):
+                errors.append(ScreenIssue(i, "resolution", RESOLUTION_BOUNDS_MESSAGE))
+
+        specs = screen.get("expected_specs")
+        if specs is not None:
+            try:
+                _validate_spec_overrides(specs, f"screens[{i}].expected_specs")
+            except ConfigInvalidError as exc:
+                errors.append(ScreenIssue(i, "specs", str(exc)))
+
+    if for_save and intake_mode == "flat" and not screens:
+        errors.append(
+            ScreenIssue(None, "screens", "Add at least one screen for flat intake mode.")
+        )
+
+    errors.sort(key=lambda issue: (-1 if issue.index is None else issue.index))
+    return errors + warnings
+
+
 def _require(data: dict, key: str, parent: str = "") -> object:
     """Return data[key], raising ConfigInvalidError if missing or empty."""
     label = f"{parent}.{key}" if parent else key
@@ -499,7 +726,7 @@ def _require(data: dict, key: str, parent: str = "") -> object:
 
 
 def _require_filename_safe(value: str, label: str) -> None:
-    if not FILENAME_SAFE.match(value):
+    if FILENAME_SAFE.fullmatch(value) is None:
         raise ConfigInvalidError(
             f"Field '{label}' contains invalid characters: '{value}'. "
             "Only letters, digits, hyphens, and underscores are allowed."
@@ -597,28 +824,16 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
         raise ConfigInvalidError("Field 'screens' must be an array")
     # Empty screens array is valid — screens are defined later via Config Editor
 
-    seen_ids: set[str] = set()
+    intake_mode = "routed"
+    if isinstance(data.get("intake"), dict):
+        intake_mode = data["intake"].get("mode", "routed")
     for i, screen in enumerate(screens):
         if not isinstance(screen, dict):
             raise ConfigInvalidError(f"screens[{i}] must be an object")
-        screen_id = str(_require(screen, "id", f"screens[{i}]"))
-        _require_filename_safe(screen_id, f"screens[{i}].id")
-        if screen_id in seen_ids:
-            raise ConfigInvalidError(f"Duplicate screen id: '{screen_id}'")
-        seen_ids.add(screen_id)
-
-        if "name" in screen and screen["name"]:
-            _require_filename_safe(str(screen["name"]), f"screens[{i}].name")
-
-        if "resolution" in screen and screen["resolution"]:
-            res = str(screen["resolution"])
-            if not _RESOLUTION_RE.match(res):
-                raise ConfigInvalidError(
-                    f"screens[{i}].resolution must be ####x#### format, got: '{res}'"
-                )
-
-        if "expected_specs" in screen and screen["expected_specs"] is not None:
-            _validate_spec_overrides(screen["expected_specs"], f"screens[{i}].expected_specs")
+        _require(screen, "id", f"screens[{i}]")
+    for issue in screen_issues(screens, intake_mode=intake_mode, for_save=for_save):
+        if issue.level == "error":
+            raise ConfigInvalidError(issue.message)
 
     # Validation strictness
     strictness = _require(data, "validation_strictness")

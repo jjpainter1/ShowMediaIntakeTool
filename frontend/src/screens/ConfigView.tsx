@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   applyPreset,
   fetchCodecIdentifiers,
@@ -11,7 +11,6 @@ import {
   saveCustomPreset,
   saveShowConfig,
   type PresetData,
-  type ScreenExpectedSpecs,
   type ShowConfigData,
   type ShowSummary,
 } from '../lib/api'
@@ -36,6 +35,19 @@ import {
   type FieldErrors,
   type StrictnessLevel,
 } from '../lib/configValidation'
+import { ScreensEditor } from '../components/screens/ScreensEditor'
+import { ConfigTabPanel } from '../components/ConfigTabPanel'
+import {
+  parseFramerateDraft,
+  parseWholeNumberDraft,
+} from '../components/screens/framerateDraft'
+import {
+  screenCheckBlocksSave,
+  remapScreenKeys,
+  summaryLines,
+} from '../components/screens/screenIssues'
+import { useScreenCheck } from '../components/screens/useScreenCheck'
+import { configForCompare, ensureScreenUids, screenRowKey } from '../components/screens/screenList'
 import { ShowDateField } from '../components/ShowDateField'
 
 type ConfigViewProps = {
@@ -58,7 +70,6 @@ const COLOR_SPACE_OPTIONS = ['bt709', 'bt2020', 'smpte170m', 'gbr']
 const COLOR_RANGE_OPTIONS = ['tv', 'pc']
 const AUDIO_RATE_OPTIONS = ['44100', '48000', '96000']
 const AUDIO_CHANNEL_OPTIONS = ['1', '2', '4', '6', '8']
-const RESOLUTION_OPTIONS = ['1280x720', '1920x1080', '2560x1440', '2688x1152', '3840x2160']
 const STRICTNESS_OPTIONS: StrictnessLevel[] = ['strict', 'warn', 'info', 'ignore']
 
 const VALIDATION_FIELDS: {
@@ -128,24 +139,30 @@ type SpecSelectProps = {
   value: number | string | null
   options: string[]
   numeric?: boolean
+  /** Allow a decimal point (frame rates). Other numeric fields are whole numbers. */
+  decimals?: boolean
   onChange: (value: number | string | null) => void
   disabled?: boolean
   hint?: string
   compact?: boolean
 }
 
-function SpecSelect({
+export function SpecSelect({
   label,
   value,
   options,
   numeric = false,
+  decimals = false,
   onChange,
   disabled,
   hint,
   compact = false,
 }: SpecSelectProps) {
+  const selectId = useId()
   const customInputRef = useRef<HTMLInputElement>(null)
   const [pendingCustom, setPendingCustom] = useState(false)
+  // A typed number stays text until it parses, so "29." can become 29.97.
+  const [draft, setDraft] = useState<string | null>(null)
   const isNa = value === null && !pendingCustom
   const inOptions = value !== null && options.includes(String(value))
   const selectValue = pendingCustom
@@ -156,29 +173,48 @@ function SpecSelect({
         ? String(value)
         : '__custom__'
   const showCustomInput = selectValue === '__custom__'
-  const customText = pendingCustom && value === null ? '' : value === null ? '' : String(value)
+  const committedText = value === null ? '' : String(value)
+  const customText = numeric && draft !== null ? draft : committedText
+  const parseDraft = decimals ? parseFramerateDraft : parseWholeNumberDraft
+  const draftInvalid = numeric && draft !== null && !parseDraft(draft).ok
 
   useEffect(() => {
     if (showCustomInput) {
       customInputRef.current?.focus()
+      customInputRef.current?.select()
     }
   }, [showCustomInput])
 
   function applyCustomInput(raw: string) {
     if (numeric) {
-      onChange(raw === '' ? null : Number(raw))
+      setDraft(raw)
+      const parsed = parseDraft(raw)
+      if (parsed.ok) {
+        onChange(parsed.value)
+      }
       return
     }
     onChange(raw === '' ? null : raw)
   }
 
+  function finishCustomInput() {
+    setDraft(null)
+    setPendingCustom(false)
+  }
+
   return (
-    <label className={`field config-spec-field${compact ? ' config-spec-field-compact' : ''}`}>
-      {label ? <span>{label}</span> : null}
+    <div className={`field config-spec-field${compact ? ' config-spec-field-compact' : ''}`}>
+      {label ? (
+        <label className="config-spec-label" htmlFor={selectId}>
+          {label}
+        </label>
+      ) : null}
       <select
+        id={selectId}
         value={selectValue}
         onChange={(event) => {
           const next = event.target.value
+          setDraft(null)
           if (next === '__custom__') {
             setPendingCustom(true)
             return
@@ -196,29 +232,40 @@ function SpecSelect({
         <option value="__na__">N/A</option>
         <option value="__custom__">Custom…</option>
       </select>
-      {(showCustomInput || (!compact && isNa) || hint) && (
-      <div className="config-spec-slot">
-        {showCustomInput ? (
-          <input
-            ref={customInputRef}
-            type="text"
-            className="config-spec-custom-input"
-            value={customText}
-            placeholder={numeric ? 'Enter value' : 'Enter custom value'}
-            onChange={(event) => {
-              setPendingCustom(false)
-              applyCustomInput(event.target.value)
-            }}
-            disabled={disabled}
-          />
-        ) : !compact && isNa ? (
-          <span className="field-hint config-spec-slot-hint">Validation ignored for this field</span>
-        ) : hint ? (
-          <span className="field-hint config-spec-slot-hint">{hint}</span>
-        ) : null}
-      </div>
+      {(!compact || showCustomInput || hint) && (
+        <div className="config-spec-slot">
+          {showCustomInput ? (
+            <div className="config-spec-custom">
+              <input
+                ref={customInputRef}
+                type="text"
+                inputMode={numeric ? 'decimal' : undefined}
+                className={`config-spec-custom-input${draftInvalid ? ' is-invalid' : ''}`}
+                value={customText}
+                aria-label={label ? `Custom ${label}` : 'Custom value'}
+                aria-invalid={draftInvalid ? true : undefined}
+                placeholder={numeric ? (decimals ? 'e.g. 29.97' : 'Enter value') : 'Enter custom value'}
+                onChange={(event) => {
+                  setPendingCustom(true)
+                  applyCustomInput(event.target.value)
+                }}
+                onBlur={finishCustomInput}
+                disabled={disabled}
+              />
+              {draftInvalid && (
+                <span className="config-field-error">
+                  {decimals ? 'Use a number like 29.97.' : 'Use a whole number like 48000.'}
+                </span>
+              )}
+            </div>
+          ) : !compact && isNa ? (
+            <span className="field-hint config-spec-slot-hint">Validation ignored for this field</span>
+          ) : hint ? (
+            <span className="field-hint config-spec-slot-hint">{hint}</span>
+          ) : null}
+        </div>
       )}
-    </label>
+    </div>
   )
 }
 
@@ -660,8 +707,32 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     if (!config) {
       return false
     }
-    return JSON.stringify(config) !== baseline
+    return JSON.stringify(configForCompare(config)) !== baseline
   }, [config, baseline])
+
+  const screensToCheck = useMemo(
+    () => (config ? buildConfigPayload(config).screens : null),
+    [config],
+  )
+  const screenRowKeys = useMemo(
+    () => (config ? config.screens.map((screen, index) => screenRowKey(screen, index)) : []),
+    [config],
+  )
+  const intakeMode = config?.intake?.mode ?? 'routed'
+  const { check: screenCheck, checkNow: checkScreensNow } = useScreenCheck(
+    screensToCheck,
+    intakeMode,
+    screenRowKeys,
+  )
+  const screenErrors =
+    screenCheck.state === 'done'
+      ? remapScreenKeys(screenCheck.errors, screenCheck.rowKeys, screenRowKeys)
+      : {}
+  const screenWarnings =
+    screenCheck.state === 'done'
+      ? remapScreenKeys(screenCheck.warnings, screenCheck.rowKeys, screenRowKeys)
+      : {}
+  const saveBlocked = screenCheckBlocksSave(screenCheck)
 
   const exampleFilename = useMemo(
     () => (config ? buildExampleFilename(config) : ''),
@@ -702,8 +773,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
           expected_specs: screen.expected_specs ?? { ...template },
         }))
       }
+      cloned.screens = ensureScreenUids(cloned.screens)
       setConfig(cloned)
-      setBaseline(JSON.stringify(cloned))
+      setBaseline(JSON.stringify(configForCompare(cloned)))
       setPresets(presetData)
       setCodecOptions(codecData.identifiers)
       setSelectedPreset('')
@@ -807,33 +879,16 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     }))
   }
 
-  function updateScreenVideoSpec(
-    index: number,
-    field: 'framerate' | 'color_space' | 'color_range',
-    value: number | string | null,
-  ) {
-    updateConfig((current) => {
-      const screens = [...current.screens]
-      const row = { ...screens[index] }
-      const base: ScreenExpectedSpecs = row.expected_specs ?? screenSpecsFromShow(current)
-      if (field === 'framerate') {
-        row.expected_specs = {
-          ...base,
-          framerate: typeof value === 'number' ? value : null,
-        }
-      } else if (field === 'color_space') {
-        row.expected_specs = {
-          ...base,
-          color_space: typeof value === 'string' ? value : null,
-        }
-      } else {
-        row.expected_specs = {
-          ...base,
-          color_range: typeof value === 'string' ? value : null,
+  function updateScreens(update: (screens: ShowConfigData['screens']) => ShowConfigData['screens']) {
+    updateConfig((current) => ({ ...current, screens: update(current.screens) }))
+    setFieldErrors((current) => {
+      const next = { ...current }
+      for (const key of Object.keys(next)) {
+        if (key === 'screens' || key.startsWith('screen_')) {
+          delete next[key]
         }
       }
-      screens[index] = row
-      return { ...current, screens }
+      return next
     })
   }
 
@@ -843,8 +898,13 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     }
     try {
       const result = await applyPreset(selectedPreset, config)
-      const merged = syncAutoIgnore(cloneConfig(result.config))
-      setConfig(merged)
+      setConfig((current) => {
+        const merged = syncAutoIgnore(cloneConfig(result.config))
+        return {
+          ...merged,
+          screens: ensureScreenUids(merged.screens, current?.screens ?? []),
+        }
+      })
       setToast(`✓ Loaded preset “${selectedPreset}”`)
       setFieldErrors({})
     } catch (err) {
@@ -900,14 +960,23 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
       setFieldErrors(validation.errors)
       return
     }
+    const latestScreens = await checkScreensNow()
+    if (screenCheckBlocksSave(latestScreens)) {
+      setActiveTab('screens')
+      return
+    }
 
     setSaving(true)
     setError(null)
     try {
       const payload = buildConfigPayload(config)
       await saveShowConfig(show.path, payload)
-      setBaseline(JSON.stringify(payload))
-      setConfig(payload)
+      const kept = {
+        ...payload,
+        screens: ensureScreenUids(payload.screens, config.screens),
+      }
+      setBaseline(JSON.stringify(configForCompare(kept)))
+      setConfig(kept)
       setFieldErrors({})
       setToast('✓ Configuration saved')
       onSaved({
@@ -1229,6 +1298,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   value={config.expected_specs.framerate}
                   options={FRAMERATE_OPTIONS}
                   numeric
+                  decimals
                   onChange={(value) =>
                     updateConfig((current) =>
                       syncAutoIgnore({
@@ -1416,219 +1486,54 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
           </div>
         )}
 
-        {activeTab === 'screens' && (
-          <div className="config-screens">
-            <div className="config-screens-header">
-              <p className="config-screens-lead">
-                Define output screens. IDs must be unique (e.g., SCR01).
-                {perScreenOutput
-                  ? ' Set framerate, color space, and color range per screen below.'
-                  : ' Video specs are shared — configure them on the Expected Specs tab.'}
-              </p>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() =>
-                  updateConfig((current) => {
-                    const newScreen: ShowConfigData['screens'][number] = {
-                      id: '',
-                      name: '',
-                      resolution: RESOLUTION_OPTIONS[1],
-                    }
-                    if (isPerScreenOutput(current)) {
-                      newScreen.expected_specs = screenSpecsFromShow(current)
-                    }
-                    return {
-                      ...current,
-                      screens: [...current.screens, newScreen],
-                    }
-                  })
-                }
-              >
-                + Add Screen
-              </button>
-            </div>
-            <div className="config-screen-table">
-              <div
-                className={`config-screen-row config-screen-head${perScreenOutput ? ' config-screen-row-per-screen' : ''}`}
-              >
-                <span className="config-screen-head-label">Screen ID</span>
-                <span className="config-screen-head-label">Display Name</span>
-                <span className="config-screen-head-label">Resolution</span>
-                {perScreenOutput && (
-                  <>
-                    <span className="config-screen-head-label">Framerate</span>
-                    <span className="config-screen-head-label">Color Space</span>
-                    <span className="config-screen-head-label">Color Range</span>
-                  </>
-                )}
-                <span className="config-screen-head-action" aria-hidden="true" />
-              </div>
-              {config.screens.map((screen, index) => (
-                <div
-                  key={index}
-                  className={`config-screen-row${perScreenOutput ? ' config-screen-row-per-screen' : ''}`}
-                >
-                  <label className="field">
-                    <input
-                      type="text"
-                      value={screen.id}
-                      placeholder="SCR01"
-                      onChange={(event) =>
-                        updateConfig((current) => {
-                          const screens = [...current.screens]
-                          screens[index] = { ...screens[index], id: event.target.value }
-                          return { ...current, screens }
-                        })
-                      }
-                    />
-                    {fieldErrors[`screen_${index}_id`] && (
-                      <span className="config-field-error">{fieldErrors[`screen_${index}_id`]}</span>
-                    )}
-                  </label>
-                  <label className="field">
-                    <input
-                      type="text"
-                      value={screen.name ?? ''}
-                      placeholder="HouseLeft"
-                      onChange={(event) =>
-                        updateConfig((current) => {
-                          const screens = [...current.screens]
-                          screens[index] = { ...screens[index], name: event.target.value }
-                          return { ...current, screens }
-                        })
-                      }
-                    />
-                    {fieldErrors[`screen_${index}_name`] && (
-                      <span className="config-field-error">
-                        {fieldErrors[`screen_${index}_name`]}
-                      </span>
-                    )}
-                  </label>
-                  <label className="field">
-                    <select
-                      value={
-                        screen.resolution && RESOLUTION_OPTIONS.includes(screen.resolution)
-                          ? screen.resolution
-                          : '__custom__'
-                      }
-                      onChange={(event) => {
-                        const value = event.target.value
-                        updateConfig((current) => {
-                          const screens = [...current.screens]
-                          screens[index] = {
-                            ...screens[index],
-                            resolution: value === '__custom__' ? '' : value,
-                          }
-                          return { ...current, screens }
-                        })
-                      }}
-                    >
-                      {RESOLUTION_OPTIONS.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                      <option value="__custom__">Custom…</option>
-                    </select>
-                    {(!screen.resolution ||
-                      !RESOLUTION_OPTIONS.includes(screen.resolution ?? '')) && (
-                      <input
-                        type="text"
-                        value={screen.resolution ?? ''}
-                        placeholder="3840x816"
-                        onChange={(event) =>
-                          updateConfig((current) => {
-                            const screens = [...current.screens]
-                            screens[index] = {
-                              ...screens[index],
-                              resolution: event.target.value,
-                            }
-                            return { ...current, screens }
-                          })
-                        }
-                      />
-                    )}
-                    {fieldErrors[`screen_${index}_resolution`] && (
-                      <span className="config-field-error">
-                        {fieldErrors[`screen_${index}_resolution`]}
-                      </span>
-                    )}
-                  </label>
-                  {perScreenOutput && (
-                    <>
-                      <SpecSelect
-                        compact
-                        value={screen.expected_specs?.framerate ?? null}
-                        options={FRAMERATE_OPTIONS}
-                        numeric
-                        onChange={(value) => updateScreenVideoSpec(index, 'framerate', value)}
-                      />
-                      <SpecSelect
-                        compact
-                        value={screen.expected_specs?.color_space ?? null}
-                        options={COLOR_SPACE_OPTIONS}
-                        onChange={(value) => updateScreenVideoSpec(index, 'color_space', value)}
-                      />
-                      <SpecSelect
-                        compact
-                        value={screen.expected_specs?.color_range ?? null}
-                        options={COLOR_RANGE_OPTIONS}
-                        onChange={(value) => updateScreenVideoSpec(index, 'color_range', value)}
-                      />
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className="config-screen-delete"
-                    onClick={() =>
-                      updateConfig((current) => ({
-                        ...current,
-                        screens: current.screens.filter((_, rowIndex) => rowIndex !== index),
-                      }))
-                    }
-                    aria-label="Delete screen"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
+        <ConfigTabPanel
+          className="config-screens"
+          active={activeTab === 'screens'}
+          label="Screens"
+        >
+          <ScreensEditor
+            screens={config.screens}
+            perScreen={perScreenOutput}
+            fieldErrors={{ ...fieldErrors, ...screenErrors }}
+            fieldWarnings={screenWarnings}
+            showSpecs={config.expected_specs}
+            codecs={config.expected_codecs}
+            onScreensChange={updateScreens}
+          />
 
-            {config.screens.length > 0 && (
-              <div className="config-screen-notes-section">
-                <h3 className="config-section-title">Screen configuration notes</h3>
-                <p className="config-screens-lead">
-                  Appears below the Screen Configuration table in the delivery spec. The Notes
-                  column in the table is left blank for you to fill in manually in Word after
-                  generation.
-                </p>
-                <label className="field">
-                  <textarea
-                    className="config-notes-textarea"
-                    rows={4}
-                    value={config.delivery?.optional_screen_notes ?? ''}
-                    placeholder={DEFAULT_SCREEN_NOTES}
-                    onChange={(event) =>
-                      updateConfig((current) => ({
-                        ...current,
-                        delivery: {
-                          ...current.delivery,
-                          optional_screen_notes: event.target.value,
-                        },
-                      }))
-                    }
-                  />
-                  {fieldErrors.optional_screen_notes && (
-                    <span className="config-field-error">
-                      {fieldErrors.optional_screen_notes}
-                    </span>
-                  )}
-                </label>
-              </div>
-            )}
-          </div>
-        )}
+          {config.screens.length > 0 && (
+            <div className="config-screen-notes-section">
+              <h3 className="config-section-title">Screen configuration notes</h3>
+              <p className="config-screens-lead">
+                Appears below the Screen Configuration table in the delivery spec. The Notes
+                column in the table is left blank for you to fill in manually in Word after
+                generation.
+              </p>
+              <label className="field">
+                <textarea
+                  className="config-notes-textarea"
+                  rows={4}
+                  value={config.delivery?.optional_screen_notes ?? ''}
+                  placeholder={DEFAULT_SCREEN_NOTES}
+                  onChange={(event) =>
+                    updateConfig((current) => ({
+                      ...current,
+                      delivery: {
+                        ...current.delivery,
+                        optional_screen_notes: event.target.value,
+                      },
+                    }))
+                  }
+                />
+                {fieldErrors.optional_screen_notes && (
+                  <span className="config-field-error">
+                    {fieldErrors.optional_screen_notes}
+                  </span>
+                )}
+              </label>
+            </div>
+          )}
+        </ConfigTabPanel>
 
         {activeTab === 'validation' && (
           <div className="config-validation">
@@ -1720,6 +1625,34 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
         )}
       </div>
 
+      {(saveBlocked || screenCheck.state === 'unavailable') && (
+        <div
+          className={`config-save-summary${saveBlocked ? '' : ' is-note'}`}
+          role="status"
+          aria-live="polite"
+        >
+          {saveBlocked && screenCheck.state === 'done' ? (
+            <>
+              <strong>
+                Fix {screenCheck.summary.length === 1 ? 'this' : 'these'} before saving:
+              </strong>
+              <ul>
+                {summaryLines(screenCheck.summary).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              {activeTab !== 'screens' && (
+                <button type="button" className="config-link-btn" onClick={() => setActiveTab('screens')}>
+                  Go to Screens
+                </button>
+              )}
+            </>
+          ) : screenCheck.state === 'unavailable' ? (
+            <span>{screenCheck.message} Save will still check it.</span>
+          ) : null}
+        </div>
+      )}
+
       <footer className="config-footer">
         <button
           type="button"
@@ -1737,7 +1670,8 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             type="button"
             className="btn-primary"
             onClick={() => void handleSave()}
-            disabled={saving}
+            disabled={saving || saveBlocked}
+            title={saveBlocked ? 'Fix the screen problems listed above first.' : undefined}
           >
             {saving ? 'Saving…' : '💾 Save Configuration'}
           </button>

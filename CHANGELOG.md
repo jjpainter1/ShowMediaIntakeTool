@@ -4,6 +4,27 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## Unreleased
 
+### Screens
+
+- Config → Screens reorders screens by dragging a handle, or with Up, Down, and Alt+Arrow. The new order is the order of the `screens` array in `show_config.json`. A reorder does not change anything else in the file.
+- Duplicate copies a screen and suggests the next free id, such as SCR05 after SCR04.
+- Bulk add previews a range such as SCR01–SCR12. Ids already in the show are marked and skipped. The backend checks the range before anything is added.
+- Delete asks in the app's own dialog and names the screen. The last delete can be undone until you leave configuration.
+- Each screen shows a small rectangle in its real aspect ratio, with the pixel size beside it.
+- Typing a screen id no longer rebuilds the card. The card keeps a temporary id in the editor that is not saved in `show_config.json`.
+- Screen ids that differ only by case are refused. SCR04 and scr04 would share a folder on Windows.
+- Letting go of a drag is the only way it reorders the list. A cancelled drag, a lost pointer, or Escape puts the cards back. The page scrolls a little when the pointer is near the top or bottom of the window.
+- Screen ids can be at most 64 characters. Resolution width and height have to be from 1 to 32768. A trailing newline is not a valid id.
+- Add and Duplicate use the list as it is when the answer comes back. The bulk-add dialog stays open if you click the dimmed page after changing the form. Escape closes a dialog once.
+- A custom frame rate can be typed as 29.97 or 59.94. The number is checked when you leave the field.
+- Each screen card shows its position number and a color stripe. The same color outlines its aspect preview. A moved card flashes briefly, and cards slide to their new place after a drag or Up/Down. Both are off when Windows asks for reduced motion.
+- A blank display name shows "Display name (optional)" and a yellow note. It does not block saving.
+- Screen problems such as a duplicate id show while you type. The backend checks the list with the same rules a save uses. The input gets a red outline, a summary sits above Save, and Save stays off until the problems are fixed.
+- The Screens list no longer appears under Expected Specs or other tabs after saving.
+- Expected Specs: the custom frame rate box accepts 29.97 and 59.94. Frame rates outside 1 to 240 are refused with a plain sentence. Only the label text opens a dropdown, and the Framerate and Audio Sample Rate fields line up.
+- Screens: a Sort button next to Bulk add orders the list by Screen ID, ascending or descending (SCR2 before SCR10). Sorting counts as an unsaved change, like a drag. Cards have no order numbers; the preview shows the Screen ID, and the display name under it when there is one. The card background is a little closer to the panel behind it.
+- Screens: each card is tinted with its own accent color at 10%, so the bar, the card, and the preview border match. Card accents no longer use red, pink, yellow, or yellow-green, which could look like errors or notes.
+
 ### Command line
 
 - The plan is one row per file, sized to the terminal and never narrower than 80 columns. An image sequence stays one row and keeps its frame count when the name is shortened. Extra reasons show as `(+2 more)` until you pass `--verbose`. `--json` stderr is the one-line summary plus warnings; the log path is only in the JSON, and it is the file that run wrote. A dry run, and a run that stops because `--yes` was left off, do not write an intake log. End of input at the menu exits with a short sentence. The menu banner and `--version` read `version.json`. An invalid filename prefix is a complete sentence. `scripts\run-tests.ps1` accepts `-Python` or `SMIT_PYTHON` when the checkout has no `.venv` of its own.

@@ -8,6 +8,9 @@ import {
 import { Modal } from '../Modal'
 import { screensFromPreview, type ScreenDraft } from './screenList'
 
+const DEFAULT_START = 'SCR01'
+const DEFAULT_END = 'SCR12'
+const DEFAULT_RESOLUTION = '1920x1080'
 const RESOLUTION_OPTIONS = ['1280x720', '1920x1080', '2560x1440', '2688x1152', '3840x2160']
 const FRAMERATE_OPTIONS = ['23.976', '24', '25', '29.97', '30', '50', '59.94', '60']
 
@@ -35,7 +38,7 @@ export function PreviewList({ preview }: { preview: ScreenRangePreview }) {
           <span className="screen-preview-id">{row.id}</span>
           <span>
             {row.skipped
-              ? 'Already in this show — skipped'
+              ? row.reason || 'Already in this show — skipped'
               : preview.resolution
                 ? `${preview.resolution}${preview.aspect ? ` · ${preview.aspect.label}` : ''}`
                 : 'Resolution not set'}
@@ -62,9 +65,9 @@ export function BulkAddModal({
   onApply,
 }: BulkAddModalProps) {
   const startRef = useRef<HTMLInputElement>(null)
-  const [start, setStart] = useState('SCR01')
-  const [end, setEnd] = useState('SCR12')
-  const [resolutionChoice, setResolutionChoice] = useState('1920x1080')
+  const [start, setStart] = useState(DEFAULT_START)
+  const [end, setEnd] = useState(DEFAULT_END)
+  const [resolutionChoice, setResolutionChoice] = useState(DEFAULT_RESOLUTION)
   const [customResolution, setCustomResolution] = useState('')
   const [framerateChoice, setFramerateChoice] = useState(rateFromShow(showSpecs.framerate))
   const [preview, setPreview] = useState<ScreenRangePreview | null>(null)
@@ -91,15 +94,14 @@ export function BulkAddModal({
     startRef.current?.focus()
   }, [])
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const formDirty =
+    start !== DEFAULT_START ||
+    end !== DEFAULT_END ||
+    resolutionChoice !== DEFAULT_RESOLUTION ||
+    customResolution !== '' ||
+    (perScreen && framerateChoice !== rateFromShow(showSpecs.framerate)) ||
+    preview !== null ||
+    error !== null
 
   function clearPreview() {
     setPreview(null)
@@ -151,7 +153,12 @@ export function BulkAddModal({
       : `${preview.create_count} new. ${preview.skip_count} skipped.`
 
   return (
-    <Modal title="Add a range of screens" onClose={onClose} className="screen-bulk-modal">
+    <Modal
+      title="Add a range of screens"
+      onClose={onClose}
+      className="screen-bulk-modal"
+      backdropClose={!formDirty}
+    >
       <form
         className="modal-form"
         onSubmit={(event) => {

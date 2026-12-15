@@ -104,6 +104,13 @@ export function isFilenameSafe(value: string): boolean {
   return FILENAME_SAFE.test(value)
 }
 
+/** Same sentence as modules.config.windows_screen_folder_clash.
+ * Screen ids are ASCII, so toLowerCase matches Python casefold.
+ */
+export function windowsScreenFolderClash(kept: string, other: string): string {
+  return `${kept} and ${other} would share a folder on Windows. Rename one.`
+}
+
 export function isValidDate(value: string): boolean {
   if (!DATE_RE.test(value)) {
     return false
@@ -294,17 +301,22 @@ export function validateExpectedSpecs(config: ShowConfigData): FieldErrors {
 
 export function validateScreens(config: ShowConfigData): FieldErrors {
   const errors: FieldErrors = {}
-  const seen = new Set<string>()
+  const seen = new Map<string, string>()
   config.screens.forEach((screen, index) => {
     const id = screen.id.trim()
     if (!id) {
       errors[`screen_${index}_id`] = 'Screen ID is required'
     } else if (!isFilenameSafe(id)) {
       errors[`screen_${index}_id`] = 'Only letters, digits, hyphens, and underscores'
-    } else if (seen.has(id)) {
-      errors[`screen_${index}_id`] = `Duplicate screen ID: ${id}`
     } else {
-      seen.add(id)
+      const previous = seen.get(id.toLowerCase())
+      if (previous === undefined) {
+        seen.set(id.toLowerCase(), id)
+      } else if (previous === id) {
+        errors[`screen_${index}_id`] = `Duplicate screen ID: ${id}`
+      } else {
+        errors[`screen_${index}_id`] = windowsScreenFolderClash(previous, id)
+      }
     }
     if (screen.name?.trim() && !isFilenameSafe(screen.name.trim())) {
       errors[`screen_${index}_name`] = 'Only letters, digits, hyphens, and underscores'

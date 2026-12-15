@@ -2,7 +2,9 @@ import { useState } from 'react'
 import type { PointerEvent, KeyboardEvent } from 'react'
 import type { FieldErrors } from '../../lib/configValidation'
 import { AspectCard } from './AspectCard'
+import { parseFramerateDraft } from './framerateDraft'
 import { screenLabel, type ScreenDraft } from './screenList'
+import type { DragEndReason } from './screenOrder'
 
 const RESOLUTION_OPTIONS = ['1280x720', '1920x1080', '2560x1440', '2688x1152', '3840x2160']
 const FRAMERATE_OPTIONS = ['23.976', '24', '25', '29.97', '30', '50', '59.94', '60']
@@ -23,7 +25,7 @@ type ScreenCardProps = {
   onDelete: () => void
   onDragPointerDown: (event: PointerEvent<HTMLButtonElement>) => void
   onDragPointerMove: (event: PointerEvent<HTMLButtonElement>) => void
-  onDragPointerUp: (event: PointerEvent<HTMLButtonElement>) => void
+  onDragFinish: (event: PointerEvent<HTMLButtonElement>, reason: Exclude<DragEndReason, 'escape'>) => void
   onDragKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
 }
 
@@ -41,9 +43,26 @@ function CompactChoice({
   onChange: (value: number | string | null) => void
 }) {
   const [pendingCustom, setPendingCustom] = useState(false)
-  const text = value === null || value === undefined ? '' : String(value)
-  const known = text !== '' && options.includes(text)
-  const selectValue = pendingCustom || (text !== '' && !known) ? '__custom__' : text === '' ? '__na__' : text
+  const [draft, setDraft] = useState<string | null>(null)
+  const committed = value === null || value === undefined ? '' : String(value)
+  const text = numeric && draft !== null ? draft : committed
+  const known = committed !== '' && options.includes(committed)
+  const selectValue = pendingCustom || (committed !== '' && !known) ? '__custom__' : committed === '' ? '__na__' : committed
+
+  function commitDraft() {
+    if (!numeric || draft === null) {
+      return
+    }
+    const parsed = parseFramerateDraft(draft)
+    setDraft(null)
+    if (!parsed.ok) {
+      return
+    }
+    const shown = parsed.value === null ? '' : String(parsed.value)
+    setPendingCustom(shown !== '' && !options.includes(shown))
+    onChange(parsed.value)
+  }
+
   return (
     <label className="field">
       <span>{label}</span>
@@ -52,6 +71,7 @@ function CompactChoice({
         value={selectValue}
         onChange={(event) => {
           const next = event.target.value
+          setDraft(null)
           if (next === '__na__') {
             setPendingCustom(false)
             onChange(null)
@@ -80,11 +100,12 @@ function CompactChoice({
           onChange={(event) => {
             const raw = event.target.value
             if (numeric) {
-              onChange(raw === '' ? null : Number(raw))
+              setDraft(raw)
               return
             }
             onChange(raw === '' ? null : raw)
           }}
+          onBlur={commitDraft}
         />
       )}
     </label>
@@ -105,7 +126,7 @@ export function ScreenCard({
   onDelete,
   onDragPointerDown,
   onDragPointerMove,
-  onDragPointerUp,
+  onDragFinish,
   onDragKeyDown,
 }: ScreenCardProps) {
   const label = screenLabel(screen)
@@ -146,8 +167,9 @@ export function ScreenCard({
           aria-label={`Drag to reorder ${label}. Alt plus arrow keys also move it.`}
           onPointerDown={onDragPointerDown}
           onPointerMove={onDragPointerMove}
-          onPointerUp={onDragPointerUp}
-          onPointerCancel={onDragPointerUp}
+          onPointerUp={(event) => onDragFinish(event, 'up')}
+          onPointerCancel={(event) => onDragFinish(event, 'cancel')}
+          onLostPointerCapture={(event) => onDragFinish(event, 'lostcapture')}
           onKeyDown={onDragKeyDown}
         >
           <span aria-hidden="true">⋮⋮</span>

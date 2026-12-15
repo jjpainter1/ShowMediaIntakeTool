@@ -1,17 +1,28 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
 import { describeApiError, suggestNextScreenToken, type ShowConfigData } from '../../lib/api'
 import type { FieldErrors } from '../../lib/configValidation'
 import { BulkAddModal } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
 import { ScreenCard } from './ScreenCard'
-import { dropIndex, indexAfterAltArrow, moveScreen } from './screenOrder'
+import {
+  dragCommitsMove,
+  dragScrollDelta,
+  dropIndex,
+  indexAfterAltArrow,
+  moveScreen,
+  type DragEndReason,
+} from './screenOrder'
 import {
   duplicateScreen,
+  ensureScreenUids,
   insertScreen,
+  newScreenUid,
   nextSourceId,
   removeScreen,
+  screenIdClash,
   screenLabel,
+  screenRowKey,
   undoDelete,
   type DeletedScreen,
   type ScreenDraft,
@@ -23,7 +34,7 @@ type ScreensEditorProps = {
   fieldErrors: FieldErrors
   showSpecs: ShowConfigData['expected_specs']
   codecs: string[]
-  onScreensChange: (screens: ScreenDraft[]) => void
+  onScreensChange: (update: (screens: ScreenDraft[]) => ScreenDraft[]) => void
 }
 
 type DragState = {
@@ -42,6 +53,8 @@ export function ScreensEditor({
 }: ScreensEditorProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
+  const screensRef = useRef(screens)
+  screensRef.current = screens
   const [drag, setDrag] = useState<DragState | null>(null)
   const [pendingDelete, setPendingDelete] = useState<number | null>(null)
   const [deleted, setDeleted] = useState<DeletedScreen | null>(null)
@@ -50,23 +63,55 @@ export function ScreensEditor({
   const [notice, setNotice] = useState<string | null>(null)
   const [announce, setAnnounce] = useState('')
 
-  function commit(next: ScreenDraft[], announcement?: string) {
-    onScreensChange(next)
+  useEffect(() => {
+    if (screens.every((screen) => screen.uid)) {
+      return
+    }
+    onScreensChange((current) => (current.every((screen) => screen.uid) ? current : ensureScreenUids(current)))
+  }, [screens, onScreensChange])
+
+  useEffect(() => {
+    function onKey(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape' || !dragRef.current) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      dragRef.current = null
+      setDrag(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  function commit(update: (current: ScreenDraft[]) => ScreenDraft[], announcement?: string) {
+    onScreensChange(update)
     if (announcement) {
       setAnnounce(announcement)
     }
   }
 
   function patchScreen(index: number, partial: Partial<ScreenDraft>) {
-    commit(screens.map((screen, row) => (row === index ? { ...screen, ...partial } : screen)))
+    commit((current) =>
+      current.map((screen, row) => (row === index ? { ...screen, ...partial } : screen)),
+    )
   }
 
   function moveTo(index: number, to: number) {
-    if (to === index || to < 0 || to >= screens.length) {
+    const current = screensRef.current
+    if (to === index || to < 0 || to >= current.length || index < 0 || index >= current.length) {
       return
     }
-    const moved = screens[index]
-    commit(moveScreen(screens, index, to), `Moved ${screenLabel(moved)} to position ${to + 1}.`)
+    const label = screenLabel(current[index])
+    commit(
+      (latest) => {
+        if (to === index || to < 0 || to >= latest.length || index < 0 || index >= latest.length) {
+          return latest
+        }
+        return moveScreen(latest, index, to)
+      },
+      `Moved ${label} to position ${to + 1}.`,
+    )
   }
 
   async function addScreen() {
@@ -75,13 +120,15 @@ export function ScreensEditor({
     }
     setBusy('add')
     setNotice(null)
+    const sourceScreens = screensRef.current
     try {
-      const source = nextSourceId(screens)
+      const source = nextSourceId(sourceScreens)
       const result = await suggestNextScreenToken(
-        screens.map((screen) => screen.id),
+        screensRef.current.map((screen) => screen.id),
         source,
       )
       const created: ScreenDraft = {
+        uid: newScreenUid(),
         id: result.token,
         name: '',
         resolution: '1920x1080',
@@ -95,7 +142,13 @@ export function ScreensEditor({
           audio_channels: null,
         }
       }
-      commit([...screens, created], `Added ${result.token}.`)
+      const clash = screenIdClash(screensRef.current, result.token)
+      commit((current) => (screenIdClash(current, result.token) ? current : [...current, created]))
+      if (clash) {
+        setNotice(clash)
+      } else {
+        setAnnounce(`Added ${result.token}.`)
+      }
     } catch (err) {
       setNotice(describeApiError(err))
     } finally {
@@ -107,19 +160,37 @@ export function ScreensEditor({
     if (busy !== null) {
       return
     }
-    const source = screens[index]
+    const source = screensRef.current[index]
+    if (!source) {
+      return
+    }
+    const sourceUid = source.uid
     setBusy(index)
     setNotice(null)
     try {
       const result = await suggestNextScreenToken(
-        screens.map((screen) => screen.id),
+        screensRef.current.map((screen) => screen.id),
         source.id,
       )
-      const copy = duplicateScreen(source, result.token)
-      commit(
-        insertScreen(screens, index + 1, copy),
-        `Duplicated ${screenLabel(source)} as ${result.token}.`,
-      )
+      const latestSource =
+        screensRef.current.find((screen) => sourceUid !== undefined && screen.uid === sourceUid) ??
+        source
+      const copy = duplicateScreen(latestSource, result.token)
+      const clash = screenIdClash(screensRef.current, result.token)
+      commit((current) => {
+        if (screenIdClash(current, result.token)) {
+          return current
+        }
+        const at = sourceUid
+          ? current.findIndex((screen) => screen.uid === sourceUid)
+          : current.findIndex((screen) => screen === source)
+        return insertScreen(current, at === -1 ? current.length : at + 1, copy)
+      })
+      if (clash) {
+        setNotice(clash)
+      } else {
+        setAnnounce(`Duplicated ${screenLabel(source)} as ${result.token}.`)
+      }
     } catch (err) {
       setNotice(describeApiError(err))
     } finally {
@@ -128,37 +199,51 @@ export function ScreensEditor({
   }
 
   function confirmDelete() {
-    if (pendingDelete === null || !screens[pendingDelete]) {
+    const index = pendingDelete
+    const screen = index === null ? undefined : screensRef.current[index]
+    if (index === null || !screen) {
       setPendingDelete(null)
       return
     }
-    const screen = screens[pendingDelete]
-    const index = pendingDelete
     setDeleted({ screen, index })
     setPendingDelete(null)
     setNotice(null)
-    commit(removeScreen(screens, index), `Deleted ${screenLabel(screen)}.`)
+    commit(
+      (current) => (current[index] ? removeScreen(current, index) : current),
+      `Deleted ${screenLabel(screen)}.`,
+    )
   }
 
   function undo() {
     if (!deleted) {
       return
     }
-    const result = undoDelete(screens, deleted)
+    const result = undoDelete(screensRef.current, deleted)
     if (!result.ok) {
       setNotice(result.message)
       return
     }
+    const restored = deleted
     setDeleted(null)
     setNotice(null)
-    commit(result.screens, `Put ${screenLabel(deleted.screen)} back.`)
+    commit(
+      (current) => {
+        const next = undoDelete(current, restored)
+        return next.ok ? next.screens : current
+      },
+      `Put ${screenLabel(restored.screen)} back.`,
+    )
   }
 
   function onDragPointerDown(event: PointerEvent<HTMLButtonElement>, index: number) {
     if (event.button !== 0) {
       return
     }
-    event.currentTarget.setPointerCapture(event.pointerId)
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // The pointer can already be gone. Moves still update the drop target.
+    }
     const next = { from: index, over: index, pointerId: event.pointerId }
     dragRef.current = next
     setDrag(next)
@@ -168,6 +253,10 @@ export function ScreensEditor({
     const current = dragRef.current
     if (!current || event.pointerId !== current.pointerId) {
       return
+    }
+    const delta = dragScrollDelta(event.clientY, window.innerHeight)
+    if (delta !== 0) {
+      window.scrollBy({ top: delta, behavior: 'auto' })
     }
     const nodes = listRef.current?.querySelectorAll<HTMLElement>('[data-screen-index]')
     if (!nodes || nodes.length === 0) {
@@ -186,14 +275,19 @@ export function ScreensEditor({
     setDrag(next)
   }
 
-  function onDragPointerUp(event: PointerEvent<HTMLButtonElement>) {
+  function onDragFinish(
+    event: PointerEvent<HTMLButtonElement>,
+    reason: Exclude<DragEndReason, 'escape'>,
+  ) {
     const current = dragRef.current
     if (!current || event.pointerId !== current.pointerId) {
       return
     }
+    // Clear before the browser fires lostpointercapture after pointerup, so that
+    // follow-up does not undo a drop that just committed.
     dragRef.current = null
     setDrag(null)
-    if (current.over !== current.from) {
+    if (dragCommitsMove(reason) && current.over !== current.from) {
       moveTo(current.from, current.over)
     }
   }
@@ -265,7 +359,7 @@ export function ScreensEditor({
         <div className="screen-list" role="list" ref={listRef}>
           {screens.map((screen, index) => (
             <ScreenCard
-              key={`${index}-${screen.id}`}
+              key={screenRowKey(screen, index)}
               screen={screen}
               index={index}
               count={screens.length}
@@ -279,7 +373,7 @@ export function ScreensEditor({
               onDelete={() => setPendingDelete(index)}
               onDragPointerDown={(event) => onDragPointerDown(event, index)}
               onDragPointerMove={onDragPointerMove}
-              onDragPointerUp={onDragPointerUp}
+              onDragFinish={onDragFinish}
               onDragKeyDown={(event) => onDragKeyDown(event, index)}
             />
           ))}
@@ -302,7 +396,14 @@ export function ScreensEditor({
           codecs={codecs}
           onClose={() => setBulkOpen(false)}
           onApply={(created) => {
-            commit([...screens, ...created], `Added ${created.length} screens.`)
+            const added = created.filter((screen) => !screenIdClash(screensRef.current, screen.id))
+            commit((current) => {
+              const fresh = created.filter((screen) => !screenIdClash(current, screen.id))
+              return fresh.length === 0 ? current : [...current, ...fresh]
+            })
+            if (added.length > 0) {
+              setAnnounce(`Added ${added.length} screens.`)
+            }
             setBulkOpen(false)
           }}
         />

@@ -1,6 +1,70 @@
 import type { ScreenExpectedSpecs, ScreenRangePreview, ShowConfigData } from '../../lib/api'
+import { windowsScreenFolderClash } from '../../lib/configValidation'
 
 export type ScreenDraft = ShowConfigData['screens'][number]
+
+let nextScreenUid = 0
+
+export function newScreenUid(): string {
+  nextScreenUid += 1
+  return `s${nextScreenUid.toString(36)}${Math.random().toString(36).slice(2, 8)}`
+}
+
+/** React key for a screen card. The saved id is not used, so typing it does not remount the card. */
+export function screenRowKey(screen: { uid?: string }, index: number): string {
+  return screen.uid ?? `pending-${index}`
+}
+
+export function ensureScreenUids(
+  screens: readonly ScreenDraft[],
+  previous: readonly ScreenDraft[] = [],
+): ScreenDraft[] {
+  const byId = new Map<string, string>()
+  for (const screen of previous) {
+    const id = screen.id.trim().toLowerCase()
+    if (screen.uid && id && !byId.has(id)) {
+      byId.set(id, screen.uid)
+    }
+  }
+  return screens.map((screen, index) => {
+    if (screen.uid) {
+      return screen
+    }
+    const prior = previous[index]
+    const sameId =
+      prior?.uid && prior.id.trim().toLowerCase() === screen.id.trim().toLowerCase()
+        ? prior.uid
+        : undefined
+    const reused = sameId ?? byId.get(screen.id.trim().toLowerCase())
+    return { ...screen, uid: reused ?? newScreenUid() }
+  })
+}
+
+/** Drop client-only uids so dirty checks and saves ignore them. */
+export function configForCompare(config: ShowConfigData): ShowConfigData {
+  return {
+    ...config,
+    screens: config.screens.map((screen) => {
+      const { uid: _uid, ...rest } = screen
+      return rest
+    }),
+  }
+}
+
+export function screenIdClash(screens: readonly { id: string }[], token: string): string | null {
+  const trimmed = token.trim()
+  if (!trimmed) {
+    return null
+  }
+  const found = screens.find((screen) => screen.id.trim().toLowerCase() === trimmed.toLowerCase())
+  if (!found) {
+    return null
+  }
+  if (found.id.trim() === trimmed) {
+    return `${trimmed} is already in the list.`
+  }
+  return windowsScreenFolderClash(found.id.trim(), trimmed)
+}
 
 export type DeletedScreen = {
   screen: ScreenDraft
@@ -57,8 +121,10 @@ export function nextSourceId(screens: readonly ScreenDraft[]): string {
 }
 
 export function duplicateScreen(source: ScreenDraft, token: string): ScreenDraft {
+  const { uid: _uid, ...rest } = source
   return {
-    ...source,
+    ...rest,
+    uid: newScreenUid(),
     id: token,
     ...(source.expected_specs ? { expected_specs: { ...source.expected_specs } } : {}),
   }
@@ -69,10 +135,12 @@ export function undoDelete(
   deleted: DeletedScreen,
 ): { ok: true; screens: ScreenDraft[] } | { ok: false; message: string } {
   const id = deleted.screen.id.trim()
-  if (id && screens.some((screen) => screen.id.trim() === id)) {
+  const clash = id ? screenIdClash(screens, id) : null
+  if (clash) {
+    const exact = screens.some((screen) => screen.id.trim() === id)
     return {
       ok: false,
-      message: `${id} is already in the list, so it was not put back.`,
+      message: exact ? `${id} is already in the list, so it was not put back.` : clash,
     }
   }
   return {
@@ -89,7 +157,7 @@ export function screensFromPreview(
   return preview.rows
     .filter((row) => !row.skipped)
     .map((row) => {
-      const screen: ScreenDraft = { id: row.id, name: '' }
+      const screen: ScreenDraft = { uid: newScreenUid(), id: row.id, name: '' }
       if (preview.resolution) {
         screen.resolution = preview.resolution
       }

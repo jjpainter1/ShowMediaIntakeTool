@@ -48,7 +48,7 @@ Duplicate copies that card's name, resolution, and per-screen specs, and inserts
 - The source must be letters, digits, hyphens, and underscores, the same `FILENAME_SAFE` rule as a saved screen id.
 - If it ends in digits, the next id keeps the prefix and the zero-padding, then increments until the id is free. SCR04 becomes SCR05. SCR04 with SCR05 already present becomes SCR06. SCR99 becomes SCR100. SCR004 becomes SCR005.
 - If it does not end in digits, the suggestion is the id plus `2`, then `3`, and so on. MAIN becomes MAIN2.
-- Comparison is the trimmed string, case-sensitive, against the ids currently in the editor (saved or not).
+- Comparison is case-insensitive (`casefold`). `scr05` already in the list blocks `SCR05`. Two ids that differ only by case are refused with "SCR04 and scr04 would share a folder on Windows. Rename one." An exact repeat still says it is a duplicate.
 - The search stops after 10000 tries with a sentence the operator can act on.
 
 Add screen uses the same call. The source is the last non-empty id, or `SCR00` when the list has none, so the first add suggests SCR01. The new card uses 1920x1080, the same default as the old Add Screen button. In per-screen mode it also copies the show's framerate, color space, and color range, as today.
@@ -62,7 +62,7 @@ Bulk add opens a themed modal.
 | Field | Uniform specs | Per-screen specs |
 | --- | --- | --- |
 | Start and end | Required. Same prefix, end number not lower than the start. Example: SCR01 and SCR12. | Same. |
-| Resolution | Written onto each new screen. Blank leaves resolution unset. `1920X1080` and `1920×1080` are accepted and stored as `1920x1080`. Width and height must be at least 1. | Same. |
+| Resolution | Written onto each new screen. Blank leaves resolution unset. `1920X1080` and `1920×1080` are accepted and stored as `1920x1080`. Each side has to be from 1 to 32768. | Same. |
 | Frame rate | Shown from Expected Specs and not edited here. It is not copied onto the screen, because the schema stores one frame rate for the show. | Edited, and written to each new screen's `expected_specs.framerate`, with color space and color range copied from the show. |
 | Codec defaults | Read-only chips of `expected_codecs`. Not stored on the screen. | Same. |
 
@@ -153,24 +153,26 @@ The route logger is `smit.screens`.
 
 Every new button, field, and select has a visible `:focus-visible` ring using `--screen-focus`. Icon buttons have an accessible name that includes the screen id ("Move SCR04 up", "Duplicate SCR04", "Delete SCR04", "Drag to reorder SCR04").
 
-The delete modal and the bulk modal move focus inside the dialog when they open. Escape closes them. Bulk add is a form: Enter runs Preview, and the Add button stays disabled until the preview matches the fields on screen.
+The delete modal and the bulk modal move focus inside the dialog when they open. Escape closes them once: the dialog handles it, and the screens list does not listen for Escape unless a drag is in progress. Bulk add is a form: Enter runs Preview, and the Add button stays disabled until the preview matches the fields on screen. A click on the dimmed page closes Bulk add only when the form is still the default. After a field, a preview, or an error, the backdrop leaves the dialog open. Cancel and Escape still close it. The pointer has to go down and up on the backdrop itself; a drag that starts inside the dialog does not close it.
 
 ## Edge cases
 
-- Dragging a card onto itself does not change the array.
+- Each draft screen has a client-side `uid`. The card's React key is that uid, so typing the screen id does not remount the card or drop the cursor. The uid is not written to `show_config.json` and is not part of the unsaved-changes compare. Reorder, duplicate, bulk add, and undo keep it. A duplicate and each bulk-added row get a new uid.
+- Dragging a card onto itself does not change the array. A cancelled pointer, a lost pointer capture, or Escape during the drag restores the order and does not move the card. Pointer capture is attempted inside try/catch. While the pointer is near the top or bottom of the window, the page scrolls a short step.
 - Move up on the first card and move down on the last card do nothing.
-- Duplicate or add while the request is in flight cannot fire a second time.
+- Duplicate or add while the request is in flight cannot fire a second time. Add and Duplicate apply their result to the latest list, not the list from the moment of the click.
+- Screen ids are at most 64 characters. A longer id, including a 5000-digit one, is refused with "Screen ids can be at most 64 characters." before any integer conversion.
 - Bulk add of a range whose ids all exist adds nothing and explains that.
-- Undo after the id has been typed onto another card does not create a duplicate id.
-- A resolution the save rule rejects (`1920X1080` in the card field, or `0x1080`) can still draw. `1920X1080` draws as 16:9. `0x1080` draws the empty stage. Bulk add canonicalizes a usable resolution before the row is stored, so the appended cards already use `1920x1080`.
-- Ids that differ only by case (`SCR01` and `scr01`) are different ids here, matching the current config check. On Windows those two folders can collide. That is unchanged and needs a check on a Windows machine, not a new rule in this editor.
-- `buildConfigPayload` still drops a blank name and, outside per-screen mode, drops `expected_specs`. That was already true for any save. These actions do not add fields that payload would have to grow to keep.
+- Undo after the id has been typed onto another card does not create a duplicate id. A case-only clash is the same refusal as a save.
+- A resolution the save rule rejects (`1920X1080` in the card field, or `0x1080`) can still draw. `1920X1080` draws as 16:9. `0x1080` draws the empty stage. Bulk add canonicalizes a usable resolution before the row is stored, so the appended cards already use `1920x1080`. Each side has to be from 1 to 32768.
+- A custom frame rate stays as typed until the field is left, so 29.97 and 59.94 can be entered. The value is checked on blur.
+- `buildConfigPayload` still drops a blank name and, outside per-screen mode, drops `expected_specs`. It also drops `uid`. That was already true for any extra key on save.
 
 ## Tests
 
 `scripts/test_screen_editor.py` covers the token rules, the range rules (including skip, backwards range, bad resolution, frame rate, codec ids, and the 200 cap), log lines, the plain 400 text, a hidden unexpected error, and a save that reorders screens while every other key stays put. An old file with no extra order key loads in the order it was written.
 
-Vitest covers move up/down, the drop index math, undo, applying a preview that skips existing ids, the aspect reduction and the fitted box, and rendered markup for the aspect card, the delete modal (the screen is named), and a skipped bulk-add row. A failed preview surfaces the backend sentence; a dead backend surfaces the existing unreachable sentence.
+Vitest covers move up/down, the drop index math, which drag endings commit a move, the edge scroll step, a uid that stays put while an id is typed, undo (including a case-only clash), applying a preview that skips existing ids, the aspect reduction and the fitted box, case-insensitive duplicate detection, the saved payload dropping `uid`, custom frame-rate text, and rendered markup for the aspect card, the delete modal (the screen is named), and a skipped bulk-add row. A failed preview surfaces the backend sentence; a dead backend surfaces the existing unreachable sentence. The vitest environment is Node, so a real focus test is not run here. The uid is the card key, which is what keeps the input mounted.
 
 ## Windows / Tauri follow-up
 

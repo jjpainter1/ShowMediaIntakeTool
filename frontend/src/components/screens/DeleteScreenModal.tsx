@@ -16,16 +16,6 @@ export function DeleteScreenModal({ screen, onCancel, onConfirm }: DeleteScreenM
     cancelRef.current?.focus()
   }, [])
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onCancel()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
-
   return (
     <Modal title="Delete screen" onClose={onCancel}>
       <p className="modal-lead">{deleteScreenMessage(screen)}</p>

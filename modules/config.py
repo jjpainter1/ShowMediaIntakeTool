@@ -10,7 +10,12 @@ from modules.filename_parser import ALLOWED_TOKENS, DEFAULT_TOKENS, ROUTING_TOKE
 from modules.media_formats import ExpectedMediaConfig, normalize_extension, parse_expected_media
 
 # Only letters, digits, hyphens, underscores — no spaces or special characters.
-FILENAME_SAFE = re.compile(r"^[A-Za-z0-9_-]+$")
+# \Z (not $) so a trailing newline does not count as the end of the id.
+FILENAME_SAFE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+MAX_SCREEN_ID_LENGTH = 64
+MAX_RESOLUTION_SIDE = 32768
+SCREEN_ID_TOO_LONG = "Screen ids can be at most 64 characters."
+RESOLUTION_BOUNDS_MESSAGE = "Resolution width and height have to be from 1 to 32768."
 
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -167,14 +172,73 @@ class ShowConfig:
 # Validation
 # ---------------------------------------------------------------------------
 
+def windows_screen_folder_clash(kept: str, other: str) -> str:
+    """Sentence for two ids that would be one folder on Windows."""
+    return f"{kept} and {other} would share a folder on Windows. Rename one."
+
+
+def _resolution_side(text: str) -> int | None:
+    """Parse one side without calling int() on a multi-thousand-digit string.
+
+    A side with more significant digits than 32768 is out of range. None means
+    that, not a malformed size.
+    """
+    significant = text.lstrip("0") or "0"
+    if len(significant) > len(str(MAX_RESOLUTION_SIDE)):
+        return None
+    return int(significant)
+
+
+def resolution_bounds_message(width: int, height: int) -> str | None:
+    """None when both sides are from 1 to 32768."""
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, int)
+        or not isinstance(height, int)
+        or width < 1
+        or height < 1
+        or width > MAX_RESOLUTION_SIDE
+        or height > MAX_RESOLUTION_SIDE
+    ):
+        return RESOLUTION_BOUNDS_MESSAGE
+    return None
+
+
+def resolution_problem(text: str) -> str | None:
+    """None when text is a usable size. A sentence when it is not.
+
+    Blank text is the caller's concern. A size that parses but is outside
+    1 to 32768, including a side too long to convert, uses the bounds sentence.
+    """
+    match = _RESOLUTION_PARSE_RE.match(text.strip())
+    if not match:
+        return "Resolution should look like 1920x1080."
+    width = _resolution_side(match.group(1))
+    height = _resolution_side(match.group(2))
+    if width is None or height is None:
+        return RESOLUTION_BOUNDS_MESSAGE
+    return resolution_bounds_message(width, height)
+
+
 def parse_resolution(text: str | None) -> tuple[int, int] | None:
-    """Parse ``1920x1080``, ``1920X1080``, or ``1920×1080`` (spaces allowed)."""
+    """Parse ``1920x1080``, ``1920X1080``, or ``1920×1080`` (spaces allowed).
+
+    Returns None for a malformed size and for a side past 32768, so a huge
+    digit string is never passed to int().
+    """
     if text is None:
+        return None
+    if resolution_problem(str(text)):
         return None
     match = _RESOLUTION_PARSE_RE.match(str(text))
     if not match:
         return None
-    return int(match.group(1)), int(match.group(2))
+    width = _resolution_side(match.group(1))
+    height = _resolution_side(match.group(2))
+    if width is None or height is None:
+        return None
+    return width, height
 
 
 def resolution_scan_error(config: ShowConfig) -> str | None:
@@ -499,7 +563,7 @@ def _require(data: dict, key: str, parent: str = "") -> object:
 
 
 def _require_filename_safe(value: str, label: str) -> None:
-    if not FILENAME_SAFE.match(value):
+    if FILENAME_SAFE.fullmatch(value) is None:
         raise ConfigInvalidError(
             f"Field '{label}' contains invalid characters: '{value}'. "
             "Only letters, digits, hyphens, and underscores are allowed."
@@ -597,15 +661,21 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
         raise ConfigInvalidError("Field 'screens' must be an array")
     # Empty screens array is valid — screens are defined later via Config Editor
 
-    seen_ids: set[str] = set()
+    seen_ids: dict[str, str] = {}
     for i, screen in enumerate(screens):
         if not isinstance(screen, dict):
             raise ConfigInvalidError(f"screens[{i}] must be an object")
         screen_id = str(_require(screen, "id", f"screens[{i}]"))
+        if len(screen_id) > MAX_SCREEN_ID_LENGTH:
+            raise ConfigInvalidError(SCREEN_ID_TOO_LONG)
         _require_filename_safe(screen_id, f"screens[{i}].id")
-        if screen_id in seen_ids:
-            raise ConfigInvalidError(f"Duplicate screen id: '{screen_id}'")
-        seen_ids.add(screen_id)
+        folded = screen_id.casefold()
+        previous = seen_ids.get(folded)
+        if previous is not None:
+            if previous == screen_id:
+                raise ConfigInvalidError(f"Duplicate screen id: '{screen_id}'")
+            raise ConfigInvalidError(windows_screen_folder_clash(previous, screen_id))
+        seen_ids[folded] = screen_id
 
         if "name" in screen and screen["name"]:
             _require_filename_safe(str(screen["name"]), f"screens[{i}].name")
@@ -616,6 +686,9 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
                 raise ConfigInvalidError(
                     f"screens[{i}].resolution must be ####x#### format, got: '{res}'"
                 )
+            parsed = parse_resolution(res)
+            if parsed is None or resolution_bounds_message(*parsed):
+                raise ConfigInvalidError(RESOLUTION_BOUNDS_MESSAGE)
 
         if "expected_specs" in screen and screen["expected_specs"] is not None:
             _validate_spec_overrides(screen["expected_specs"], f"screens[{i}].expected_specs")

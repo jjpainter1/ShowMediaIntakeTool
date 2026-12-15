@@ -755,6 +755,8 @@ export type ShowConfigData = {
   expected_codecs: string[]
   preferred_codecs: string[]
   screens: {
+    /** Client-only key for the screens editor. Never written to show_config.json. */
+    uid?: string
     id: string
     name?: string
     resolution?: string

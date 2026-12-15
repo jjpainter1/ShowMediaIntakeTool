@@ -11,6 +11,12 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 - Bulk add previews a range such as SCR01–SCR12. Ids already in the show are marked and skipped. The backend checks the range before anything is added.
 - Delete asks in the app's own dialog and names the screen. The last delete can be undone until you leave configuration.
 - Each screen shows a small rectangle in its real aspect ratio, with the pixel size beside it.
+- Typing a screen id no longer rebuilds the card. The card keeps a temporary id in the editor that is not saved in `show_config.json`.
+- Screen ids that differ only by case are refused. SCR04 and scr04 would share a folder on Windows.
+- Letting go of a drag is the only way it reorders the list. A cancelled drag, a lost pointer, or Escape puts the cards back. The page scrolls a little when the pointer is near the top or bottom of the window.
+- Screen ids can be at most 64 characters. Resolution width and height have to be from 1 to 32768. A trailing newline is not a valid id.
+- Add and Duplicate use the list as it is when the answer comes back. The bulk-add dialog stays open if you click the dimmed page after changing the form. Escape closes a dialog once.
+- A custom frame rate can be typed as 29.97 or 59.94. The number is checked when you leave the field.
 
 ### Command line
 

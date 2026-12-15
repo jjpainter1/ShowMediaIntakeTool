@@ -9,7 +9,14 @@ from __future__ import annotations
 import math
 import re
 
-from modules.config import FILENAME_SAFE, parse_resolution
+from modules.config import (
+    FILENAME_SAFE,
+    MAX_SCREEN_ID_LENGTH,
+    SCREEN_ID_TOO_LONG,
+    parse_resolution,
+    resolution_problem,
+    windows_screen_folder_clash,
+)
 
 _TOKEN_RE = re.compile(r"^(.*?)(\d+)$")
 _CODEC_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -26,24 +33,37 @@ class ScreenEditorError(Exception):
         self.message = message
 
 
-def _id_set(existing_ids: object) -> set[str]:
+def _id_index(existing_ids: object) -> dict[str, str]:
+    """Map casefold(id) to the first spelling already in the list.
+
+    Windows folders treat those spellings as the same name.
+    """
     if not isinstance(existing_ids, list):
         raise ScreenEditorError("The screen list sent to the editor was not a list.")
-    ids: set[str] = set()
+    ids: dict[str, str] = {}
     for item in existing_ids:
         if not isinstance(item, str):
             raise ScreenEditorError("Each screen id has to be text.")
         text = item.strip()
-        if text:
-            ids.add(text)
+        if not text:
+            continue
+        folded = text.casefold()
+        if folded not in ids:
+            ids[folded] = text
     return ids
+
+
+def _reject_overlong(token: str) -> None:
+    if len(token) > MAX_SCREEN_ID_LENGTH:
+        raise ScreenEditorError(SCREEN_ID_TOO_LONG)
 
 
 def _usable_id(token: str) -> str:
     text = token.strip()
     if not text:
         raise ScreenEditorError("Pick a screen id to copy, like SCR04.")
-    if not FILENAME_SAFE.match(text):
+    _reject_overlong(text)
+    if FILENAME_SAFE.fullmatch(text) is None:
         raise ScreenEditorError(
             f"{text} isn't a usable screen id. Use letters, digits, hyphens, and underscores."
         )
@@ -51,10 +71,14 @@ def _usable_id(token: str) -> str:
 
 
 def _split_numbered(token: str) -> tuple[str, int, int] | None:
+    # Length before int(): a 5000-digit id is a valid Python integer only until
+    # the conversion limit, and that failure is a traceback instead of a sentence.
+    _reject_overlong(token)
     match = _TOKEN_RE.match(token)
     if not match or not match.group(2):
         return None
     number_text = match.group(2)
+    _reject_overlong(number_text)
     return match.group(1), int(number_text), len(number_text)
 
 
@@ -70,13 +94,14 @@ def suggest_next_token(existing_ids: object, source_id: object) -> str:
     """Return the next free id after source_id."""
     if not isinstance(source_id, str):
         raise ScreenEditorError("The screen id to copy has to be text.")
-    existing = _id_set(existing_ids)
+    existing = _id_index(existing_ids)
     source = _usable_id(source_id)
     numbered = _split_numbered(source)
     if numbered is None:
         for step in range(2, _MAX_ATTEMPTS + 2):
             candidate = f"{source}{step}"
-            if candidate not in existing and FILENAME_SAFE.match(candidate):
+            _reject_overlong(candidate)
+            if candidate.casefold() not in existing and FILENAME_SAFE.fullmatch(candidate):
                 return candidate
         raise ScreenEditorError(
             "Couldn't find a free screen id after 10000 tries. "
@@ -86,12 +111,13 @@ def suggest_next_token(existing_ids: object, source_id: object) -> str:
     prefix, number, width = numbered
     for step in range(1, _MAX_ATTEMPTS + 1):
         candidate = format_token(prefix, number + step, width)
-        if not FILENAME_SAFE.match(candidate):
+        _reject_overlong(candidate)
+        if FILENAME_SAFE.fullmatch(candidate) is None:
             raise ScreenEditorError(
                 f"{candidate} isn't a usable screen id. "
                 "Use letters, digits, hyphens, and underscores."
             )
-        if candidate not in existing:
+        if candidate.casefold() not in existing:
             return candidate
     raise ScreenEditorError(
         "Couldn't find a free screen id after 10000 tries. Delete an unused id and try again."
@@ -120,12 +146,13 @@ def _canonical_resolution(resolution: object) -> tuple[str, dict | None]:
     text = resolution.strip()
     if not text:
         return "", None
+    problem = resolution_problem(text)
+    if problem:
+        raise ScreenEditorError(problem)
     parsed = parse_resolution(text)
     if parsed is None:
         raise ScreenEditorError("Resolution should look like 1920x1080.")
     width, height = parsed
-    if width < 1 or height < 1:
-        raise ScreenEditorError("Resolution width and height have to be at least 1.")
     return f"{width}x{height}", reduce_aspect(width, height)
 
 
@@ -168,7 +195,8 @@ def _numbered_end(token: object, role: str) -> tuple[str, str, int, int]:
         raise ScreenEditorError(
             f"Enter a {role} that ends in a number, like SCR01."
         )
-    if not FILENAME_SAFE.match(text):
+    _reject_overlong(text)
+    if FILENAME_SAFE.fullmatch(text) is None:
         raise ScreenEditorError(
             f"{text} isn't a usable screen id. Use letters, digits, hyphens, and underscores."
         )
@@ -190,7 +218,7 @@ def preview_range(
     codecs: object,
 ) -> dict:
     """Describe every id from start through end, flagging ones already in use."""
-    existing = _id_set(existing_ids)
+    existing = _id_index(existing_ids)
     start_text, start_prefix, start_number, width = _numbered_end(start, "start")
     end_text, end_prefix, end_number, _end_width = _numbered_end(end, "end")
     if start_prefix != end_prefix:
@@ -215,22 +243,26 @@ def preview_range(
     rows: list[dict] = []
     for number in range(start_number, end_number + 1):
         token = format_token(start_prefix, number, width)
-        if not FILENAME_SAFE.match(token):
+        _reject_overlong(token)
+        if FILENAME_SAFE.fullmatch(token) is None:
             raise ScreenEditorError(
                 f"{token} isn't a usable screen id. "
                 "Use letters, digits, hyphens, and underscores."
             )
-        exists = token in existing
+        known = existing.get(token.casefold())
+        if known is None:
+            reason = ""
+        elif known == token:
+            reason = f"{token} is already in this show, so it will be left as it is."
+        else:
+            reason = windows_screen_folder_clash(known, token)
+        exists = known is not None
         rows.append(
             {
                 "id": token,
                 "exists": exists,
                 "skipped": exists,
-                "reason": (
-                    f"{token} is already in this show, so it will be left as it is."
-                    if exists
-                    else ""
-                ),
+                "reason": reason,
             }
         )
     skipped = sum(1 for row in rows if row["skipped"])

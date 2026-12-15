@@ -20,7 +20,14 @@ from fastapi import HTTPException
 
 from backend.routes.shows import next_screen_token, preview_screen_range
 from backend.routes.shows import NextTokenBody, PreviewRangeBody
-from modules.config import load_config, save_config
+from modules.config import (
+    FILENAME_SAFE,
+    SCREEN_ID_TOO_LONG,
+    ConfigInvalidError,
+    load_config,
+    save_config,
+    validate_config,
+)
 from modules.logsetup import unexpected_error_message
 from modules.screen_editor import (
     ScreenEditorError,
@@ -78,6 +85,8 @@ def test_next_token_increments_and_skips() -> None:
     assert suggest_next_token([], "SCR00") == "SCR01"
     assert suggest_next_token(["LED-01"], "LED-01") == "LED-02"
     assert suggest_next_token(["scr04"], "SCR04") == "SCR05"
+    assert suggest_next_token(["scr05"], "SCR04") == "SCR06"
+    assert suggest_next_token(["SCR05"], "scr04") == "scr06"
     print("PASS  next screen id skips ids that are already in the list")
 
 
@@ -162,7 +171,7 @@ def test_preview_refusals() -> None:
         (["SCR01"], "scr01", "SCR12", "1920x1080", 30, [], "same name"),
         (["SCR01"], "SCR", "SCR12", "1920x1080", 30, [], "number"),
         ([], "SCR01", "SCR12", "nope", 30, [], "1920x1080"),
-        ([], "SCR01", "SCR12", "0x1080", 30, [], "at least 1"),
+        ([], "SCR01", "SCR12", "0x1080", 30, [], "1 to 32768"),
         ([], "SCR01", "SCR12", "1920x1080", 0, [], "1 to 240"),
         ([], "SCR01", "SCR12", "1920x1080", True, [], "1 to 240"),
         ([], "SCR01", "SCR12", "1920x1080", 30, ["ProRes HQ"], "codec"),
@@ -288,6 +297,122 @@ def test_route_hides_unexpected_errors() -> None:
     print("PASS  an unexpected screen-editor error stays in the log")
 
 
+def test_casefold_skip_and_save() -> None:
+    preview = preview_range(["scr03"], "SCR01", "SCR04", "1920x1080", 30, [])
+    by_id = {row["id"]: row for row in preview["rows"]}
+    assert by_id["SCR03"]["skipped"] is True
+    assert (
+        by_id["SCR03"]["reason"]
+        == "scr03 and SCR03 would share a folder on Windows. Rename one."
+    )
+    assert by_id["SCR01"]["skipped"] is False
+    data = _valid_config(
+        [
+            {"id": "SCR04", "name": "A", "resolution": "1920x1080"},
+            {"id": "scr04", "name": "B", "resolution": "1920x1080"},
+        ]
+    )
+    try:
+        validate_config(data)
+    except ConfigInvalidError as exc:
+        assert str(exc) == "SCR04 and scr04 would share a folder on Windows. Rename one."
+    else:
+        raise AssertionError("case-only ids should be refused on save")
+    exact = _valid_config(
+        [
+            {"id": "SCR04", "name": "A", "resolution": "1920x1080"},
+            {"id": "SCR04", "name": "B", "resolution": "1920x1080"},
+        ]
+    )
+    try:
+        validate_config(exact)
+    except ConfigInvalidError as exc:
+        assert str(exc) == "Duplicate screen id: 'SCR04'"
+    else:
+        raise AssertionError("an exact duplicate id should still be named")
+    print("PASS  ids that differ only by case share a Windows folder")
+
+
+def test_id_length_resolution_bounds_and_newline() -> None:
+    huge = "1" * 5000
+    try:
+        suggest_next_token([], huge)
+    except ScreenEditorError as exc:
+        assert exc.message == SCREEN_ID_TOO_LONG
+        assert "Traceback" not in exc.message
+        assert "limit" not in exc.message.lower()
+    else:
+        raise AssertionError("a 5000-digit id should be a plain refusal")
+    try:
+        preview_range([], huge, huge, "1920x1080", 30, [])
+    except ScreenEditorError as exc:
+        assert exc.message == SCREEN_ID_TOO_LONG
+    else:
+        raise AssertionError("a huge range id should be a plain refusal")
+    try:
+        next_screen_token(NextTokenBody(existing_ids=[], source_id=huge))
+    except HTTPException as exc:
+        assert exc.status_code == 400
+        assert exc.detail == SCREEN_ID_TOO_LONG
+    else:
+        raise AssertionError("the route should return the length sentence")
+    kept = "A" * 63 + "1"
+    assert len(kept) == 64
+    assert suggest_next_token([], kept) == "A" * 63 + "2"
+    try:
+        suggest_next_token([], "A" * 65)
+    except ScreenEditorError as exc:
+        assert exc.message == SCREEN_ID_TOO_LONG
+    else:
+        raise AssertionError("65 characters should be refused")
+    wide = preview_range([], "SCR01", "SCR01", "32768x32768", 30, [])
+    assert wide["resolution"] == "32768x32768"
+    for bad in ("32769x1080", "1920x0", "1" * 5000 + "x1080"):
+        try:
+            preview_range([], "SCR01", "SCR01", bad, 30, [])
+        except ScreenEditorError as exc:
+            assert exc.message == "Resolution width and height have to be from 1 to 32768."
+            assert "Traceback" not in exc.message
+        else:
+            raise AssertionError(f"expected a bounds refusal for {bad}")
+    too_wide = _valid_config(
+        [{"id": "SCR01", "name": "A", "resolution": "32769x1080"}]
+    )
+    try:
+        validate_config(too_wide)
+    except ConfigInvalidError as exc:
+        assert str(exc) == "Resolution width and height have to be from 1 to 32768."
+    else:
+        raise AssertionError("save should refuse a side past 32768")
+    edge = _valid_config(
+        [{"id": "SCR01", "name": "A", "resolution": "32768x1"}]
+    )
+    validate_config(edge)
+    long_id = _valid_config(
+        [{"id": "B" * 65, "name": "A", "resolution": "1920x1080"}]
+    )
+    try:
+        validate_config(long_id)
+    except ConfigInvalidError as exc:
+        assert str(exc) == SCREEN_ID_TOO_LONG
+        assert "B" * 65 not in str(exc)
+    else:
+        raise AssertionError("save should refuse a 65-character id")
+    assert FILENAME_SAFE.fullmatch("SCR01")
+    assert FILENAME_SAFE.fullmatch("SCR01\n") is None
+    assert FILENAME_SAFE.match("SCR01\n") is None
+    newline = _valid_config(
+        [{"id": "SCR01\n", "name": "A", "resolution": "1920x1080"}]
+    )
+    try:
+        validate_config(newline)
+    except ConfigInvalidError as exc:
+        assert "invalid characters" in str(exc).lower()
+    else:
+        raise AssertionError("a trailing newline is not a screen id")
+    print("PASS  screen ids stay within 64 characters and resolutions stay in range")
+
+
 def main() -> None:
     test_next_token_increments_and_skips()
     test_next_token_refuses_bad_source()
@@ -300,6 +425,8 @@ def main() -> None:
     test_save_preserves_order_and_other_keys()
     test_routes_return_plain_sentences_and_log()
     test_route_hides_unexpected_errors()
+    test_casefold_skip_and_save()
+    test_id_length_resolution_bounds_and_newline()
     print("All screen editor tests passed.")
 
 

@@ -35,6 +35,35 @@ export function dropIndex(pointerY: number, rects: readonly RowRect[], fromIndex
   return Math.max(0, Math.min(destination, rects.length - 1))
 }
 
+export type DragEndReason = 'up' | 'cancel' | 'lostcapture' | 'escape'
+
+/** Only a pointer-up commits the move. Cancel, lost capture, and Escape put the list back. */
+export function dragCommitsMove(reason: DragEndReason): boolean {
+  return reason === 'up'
+}
+
+const DRAG_SCROLL_EDGE = 48
+const DRAG_SCROLL_STEP = 16
+
+/** Pixels to scroll while a drag is near the top or bottom of the viewport. */
+export function dragScrollDelta(
+  clientY: number,
+  viewHeight: number,
+  edge = DRAG_SCROLL_EDGE,
+  step = DRAG_SCROLL_STEP,
+): number {
+  if (viewHeight <= edge * 2 || clientY < 0 || clientY > viewHeight) {
+    return 0
+  }
+  if (clientY < edge) {
+    return -step
+  }
+  if (clientY > viewHeight - edge) {
+    return step
+  }
+  return 0
+}
+
 export function indexAfterAltArrow(
   key: string,
   altKey: boolean,

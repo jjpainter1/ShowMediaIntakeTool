@@ -130,8 +130,8 @@ npm run dev
 | GET | `/api/shows/dashboard?path=` | Dashboard snapshot |
 | GET | `/api/shows/config?path=` | Raw `show_config.json` |
 | PUT | `/api/shows/config` | Save config (`{ path, config }`) |
-| POST | `/api/shows/screens/next-token` | Next free screen id (`{ existing_ids, source_id }`) |
-| POST | `/api/shows/screens/preview-range` | Preview a screen id range; existing ids are skipped |
+| POST | `/api/shows/screens/next-token` | Next free screen id (`{ existing_ids, source_id }`). Ids are compared case-insensitively, and an id longer than 64 characters is refused. |
+| POST | `/api/shows/screens/preview-range` | Preview a screen id range. Existing ids are skipped, including ids that differ only by case. Each resolution side has to be from 1 to 32768. |
 | POST | `/api/shows/migrate?path=` | v1 → v2 migration with backup |
 | POST | `/api/shows/create` | Create folder + starter config |
 | POST | `/api/intake/scan` | Build intake plan (sync) |

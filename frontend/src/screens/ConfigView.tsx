@@ -36,6 +36,7 @@ import {
   type StrictnessLevel,
 } from '../lib/configValidation'
 import { ScreensEditor } from '../components/screens/ScreensEditor'
+import { configForCompare, ensureScreenUids } from '../components/screens/screenList'
 import { ShowDateField } from '../components/ShowDateField'
 
 type ConfigViewProps = {
@@ -659,7 +660,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     if (!config) {
       return false
     }
-    return JSON.stringify(config) !== baseline
+    return JSON.stringify(configForCompare(config)) !== baseline
   }, [config, baseline])
 
   const exampleFilename = useMemo(
@@ -701,8 +702,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
           expected_specs: screen.expected_specs ?? { ...template },
         }))
       }
+      cloned.screens = ensureScreenUids(cloned.screens)
       setConfig(cloned)
-      setBaseline(JSON.stringify(cloned))
+      setBaseline(JSON.stringify(configForCompare(cloned)))
       setPresets(presetData)
       setCodecOptions(codecData.identifiers)
       setSelectedPreset('')
@@ -806,8 +808,8 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     }))
   }
 
-  function updateScreens(screens: ShowConfigData['screens']) {
-    updateConfig((current) => ({ ...current, screens }))
+  function updateScreens(update: (screens: ShowConfigData['screens']) => ShowConfigData['screens']) {
+    updateConfig((current) => ({ ...current, screens: update(current.screens) }))
     setFieldErrors((current) => {
       const next = { ...current }
       for (const key of Object.keys(next)) {
@@ -825,8 +827,13 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     }
     try {
       const result = await applyPreset(selectedPreset, config)
-      const merged = syncAutoIgnore(cloneConfig(result.config))
-      setConfig(merged)
+      setConfig((current) => {
+        const merged = syncAutoIgnore(cloneConfig(result.config))
+        return {
+          ...merged,
+          screens: ensureScreenUids(merged.screens, current?.screens ?? []),
+        }
+      })
       setToast(`✓ Loaded preset “${selectedPreset}”`)
       setFieldErrors({})
     } catch (err) {
@@ -888,8 +895,12 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
     try {
       const payload = buildConfigPayload(config)
       await saveShowConfig(show.path, payload)
-      setBaseline(JSON.stringify(payload))
-      setConfig(payload)
+      const kept = {
+        ...payload,
+        screens: ensureScreenUids(payload.screens, config.screens),
+      }
+      setBaseline(JSON.stringify(configForCompare(kept)))
+      setConfig(kept)
       setFieldErrors({})
       setToast('✓ Configuration saved')
       onSaved({

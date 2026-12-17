@@ -11,7 +11,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from modules.config import _build_show_config, validate_config
-from modules.filename_parser import FullMatch, NoMatch, PartialMatch, parse_filename
+from modules.filename_parser import (
+    FullMatch,
+    NoMatch,
+    PartialMatch,
+    describe_version_prefix,
+    parse_filename,
+    parse_version_number,
+)
 
 
 def _config_data(tokens: list[str], intake_mode: str = "routed") -> dict:
@@ -135,6 +142,60 @@ def test_flat_content_version_without_screen() -> None:
     print("PASS  flat content+version without screen -> full match")
 
 
+def test_version_number_accepts_either_case() -> None:
+    assert parse_version_number("v01") == 1
+    assert parse_version_number("V01") == 1
+    assert parse_version_number("V2") == 2
+    assert parse_version_number("v120") == 120
+    for bad in ("FINAL", "v", "V", "v01a", "01", "vv01", "", "v-1", " v01"):
+        assert parse_version_number(bad) is None, bad
+    assert parse_version_number("Ver03", "ver") == 3
+    assert parse_version_number("07", "") == 7
+    assert describe_version_prefix("v") == "'v' or 'V'"
+    print("PASS  version tokens: v01/V01/V2 accepted; FINAL, v, V, v01a refused")
+
+
+def test_legacy_uppercase_version_full_match() -> None:
+    for name, expected in (
+        ("SCR01_OpeningVideo_V01_20260428.mov", 1),
+        ("SCR01_OpeningVideo_V2_20260428.mov", 2),
+        ("SCR01_OpeningVideo_v01_20260428.mov", 1),
+    ):
+        result = parse_filename(name, None)
+        assert isinstance(result, FullMatch), (name, getattr(result, "problems", None))
+        assert result.parsed.version == expected, (name, result.parsed.version)
+    print("PASS  legacy names with V01 / V2 / v01 -> full match, no warning")
+
+
+def test_legacy_bad_version_message() -> None:
+    for token in ("FINAL", "v", "V", "v01a"):
+        name = f"SCR01_OpeningVideo_{token}_20260428.mov"
+        result = parse_filename(name, None)
+        assert isinstance(result, PartialMatch), (name, type(result))
+        text = " ".join(result.problems)
+        assert "'v' or 'V'" in text, (name, result.problems)
+        assert "lowercase" not in text, (name, result.problems)
+    print("PASS  legacy bad versions (FINAL, v, V, v01a) -> plain-English 'v' or 'V' warning")
+
+
+def test_convention_uppercase_version_full_match() -> None:
+    config = _config_with_convention()
+    result = parse_filename("Sky_SCR01_OpeningVideo_V01_20260425.mov", config)
+    assert isinstance(result, FullMatch), (type(result), getattr(result, "problems", None))
+    assert result.parsed.version == 1
+    reordered = parse_filename("SCR01_OpeningVideo_V03_20260428_Sky.mov", config)
+    assert isinstance(reordered, FullMatch), getattr(reordered, "problems", None)
+    assert reordered.parsed.version == 3
+    print("PASS  naming convention accepts V01 and reordered V03")
+
+
+def test_convention_bad_version_message() -> None:
+    config = _config_with_convention()
+    result = parse_filename("Sky_SCR01_OpeningVideo_FINAL_20260425.mov", config)
+    assert isinstance(result, PartialMatch), type(result)
+    print("PASS  naming convention still refuses FINAL as a version")
+
+
 def main() -> int:
     tests = [
         test_screen_first_without_show_token,
@@ -144,6 +205,11 @@ def main() -> int:
         test_config_accepts_partial_token_set,
         test_screen_and_content_only_full_match,
         test_flat_content_version_without_screen,
+        test_version_number_accepts_either_case,
+        test_legacy_uppercase_version_full_match,
+        test_legacy_bad_version_message,
+        test_convention_uppercase_version_full_match,
+        test_convention_bad_version_message,
     ]
     failures = 0
     for test in tests:

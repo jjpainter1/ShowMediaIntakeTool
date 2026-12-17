@@ -310,17 +310,20 @@ Create on the user's desktop:
 | Property | Value |
 |----------|-------|
 | Name | `Show Media Intake Tool.lnk` |
-| Target | `powershell.exe` |
-| Arguments | `-NoProfile -ExecutionPolicy Bypass -File "{InstallRoot}\scripts\Launch Show Media Intake Tool.ps1"` |
+| Target | `%SystemRoot%\System32\wscript.exe` |
+| Arguments | `"{InstallRoot}\scripts\Launch Show Media Intake Tool.vbs"` (runs the launcher `.ps1` with `-WindowStyle Hidden`, window style 0: no console window) |
+| Fallback | If Windows Script Host / `vbscript.dll` is missing: `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{InstallRoot}\scripts\Launch Show Media Intake Tool.ps1"` |
 | Working directory | `$InstallRoot` |
 | Icon | `{InstallRoot}\Show Media Intake Tool.exe` (index 0) |
 
 Use `WScript.Shell` COM object or `New-Object -ComObject WScript.Shell`.
 
+The hidden launcher logs every step to `%LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log` and shows a plain-English message box on any startup failure. `SMIT_LAUNCHER_NO_DIALOG=1` logs instead of showing the box (automated tests).
+
 Optional second shortcut (lower priority):
 
 - Name: `Show Media Intake Tool (CLI).lnk`
-- Target: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ...` running `cli_intake.py` via venv python
+- Target: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{InstallRoot}\scripts\Launch Show Media Intake Tool (CLI).ps1"` (visible console; Python is attached directly to it)
 
 #### Step 7 — v1 detection (informational only)
 

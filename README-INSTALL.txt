@@ -49,6 +49,10 @@ TROUBLESHOOTING
     Another program may keep port 18080; this app will use a different port.
     Details are in backend.log in the install folder.
 
+  "Show Media Intake Tool" doesn't open, or shows an error box
+    The shortcut starts without a console window. Each launch is logged to
+    %LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log - send that file with any report.
+
   "ffprobe not available"
     Re-extract the zip - the tools\ffmpeg folder may be incomplete.
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import docx
@@ -103,6 +105,62 @@ DEFAULT_SCREEN_NOTES = (
 )
 
 
+def spec_output_filename(config: ShowConfig) -> str:
+    """File name of the delivery spec for a show: <ShowName>_DeliverySpec.docx."""
+    return f"{config.show_name}_DeliverySpec.docx"
+
+
+def spec_output_path(show_root: Path, config: ShowConfig) -> Path:
+    """Where generate_spec writes (and overwrites) the delivery spec."""
+    return show_root / spec_output_filename(config)
+
+
+@dataclass(frozen=True)
+class SpecDocStatus:
+    """Whether a delivery spec has already been generated for a show."""
+
+    exists: bool
+    filename: str
+    path: str
+    size_bytes: int | None
+    modified_at: str | None  # ISO-8601 with the local UTC offset
+
+    def to_dict(self) -> dict:
+        return {
+            "exists": self.exists,
+            "filename": self.filename,
+            "path": self.path,
+            "size_bytes": self.size_bytes,
+            "modified_at": self.modified_at,
+        }
+
+
+def spec_doc_status(show_root: Path, config: ShowConfig) -> SpecDocStatus:
+    """Look for an existing delivery spec in the show folder (read-only)."""
+    path = spec_output_path(show_root, config)
+    try:
+        info = path.stat() if path.is_file() else None
+    except OSError as exc:
+        _LOGGER.warning("Could not read delivery spec file info for %s: %s", path, exc)
+        info = None
+    if info is None:
+        return SpecDocStatus(
+            exists=False,
+            filename=path.name,
+            path=str(path),
+            size_bytes=None,
+            modified_at=None,
+        )
+    modified = datetime.fromtimestamp(info.st_mtime).astimezone()
+    return SpecDocStatus(
+        exists=True,
+        filename=path.name,
+        path=str(path),
+        size_bytes=int(info.st_size),
+        modified_at=modified.isoformat(timespec="seconds"),
+    )
+
+
 class SpecGenerationError(Exception):
     """The delivery spec could not be created. The message is plain English."""
 
@@ -178,7 +236,7 @@ def _write_spec(show_root: Path, config: ShowConfig) -> Path:
     _rebuild_filename_convention_table(doc.tables[2], config)
     _apply_supplemental_sections(doc, config)
 
-    output_path = show_root / f"{config.show_name}_DeliverySpec.docx"
+    output_path = spec_output_path(show_root, config)
     doc.save(str(output_path))
     return output_path
 

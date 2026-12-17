@@ -178,17 +178,23 @@ Write-Host "OK  Backend health check passed"
 # --- Desktop shortcuts ---
 Write-Host ""
 Write-Host "Creating desktop shortcuts..."
-$launchScript = Join-Path $InstallRoot "scripts\Launch Show Media Intake Tool.ps1"
 $appExe = Join-Path $InstallRoot "Show Media Intake Tool.exe"
-$launchArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$launchScript`""
 
+# The GUI shortcut starts the launcher hidden: no black "Starting backend..." window.
+# Startup problems go to %LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log and a message box.
+$guiLaunch = Get-HiddenGuiLaunchCommand -InstallRoot $InstallRoot
 $mainShortcut = New-DesktopShortcut `
     -Name "Show Media Intake Tool" `
-    -Arguments $launchArgs `
+    -TargetPath $guiLaunch.TargetPath `
+    -Arguments $guiLaunch.Arguments `
     -WorkingDirectory $InstallRoot `
     -IconLocation $appExe
 Write-Host "OK  $mainShortcut"
+if ($guiLaunch.Mode -ne "wscript") {
+    Write-Host "NOTE: Windows Script Host isn't available, so the shortcut uses a hidden PowerShell window instead."
+}
 
+# The CLI shortcut stays a normal, visible console window.
 $cliScript = Join-Path $InstallRoot "scripts\Launch Show Media Intake Tool (CLI).ps1"
 $cliArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$cliScript`""
 $cliShortcut = New-DesktopShortcut `

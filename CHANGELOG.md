@@ -4,6 +4,14 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## Unreleased
 
+### Fixes from the v2.2.2 VM test
+
+- The CLI desktop shortcut no longer opens to a blank window. The launcher used to capture the CLI's output instead of showing it, so the menu was waiting for input out of sight. Python now writes straight to the console and the window exits with Python's exit code.
+- The GUI desktop shortcut no longer leaves a black "Starting backend..." window open. Run `scripts\setup.cmd` once to recreate the shortcut. The launcher logs each step to `%LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log` and shows a message box if startup fails. A second double-click while the app is open now brings the window forward instead of waiting on the first launch. The CLI shortcut still opens a normal console.
+- Filename versions accept `v` or `V` (v01, V01, V2). FINAL, v, V, and v01a are still refused, and the warning now says 'v' or 'V'.
+- Create New Show names the folder `YYYYMMDD_ShowName` by default (for example `20261218_VMTestShow`), so show folders sort by date. A new Folder Name field follows Show Date and Show Name until you type your own name; "Use automatic name" switches back. Custom names are checked by the backend: no empty names, `/` or `\`, `..`, `: * ? " < > |`, control characters, leading or trailing spaces or dots, or Windows device names such as CON, NUL, COM1, or LPT1.
+- The Spec Doc tab remembers an existing delivery spec. It shows the file name, size, and when it was last generated, with Open Document and Show in Folder buttons, and the button reads Regenerate Document with a note that the file will be replaced. New endpoint: `GET /api/spec/status?path=...`.
+
 ### Screens
 
 - Config → Screens reorders screens by dragging a handle, or with Up, Down, and Alt+Arrow. The new order is the order of the `screens` array in `show_config.json`. A reorder does not change anything else in the file.

@@ -172,11 +172,16 @@ function App() {
     }
   }
 
-  async function handleCreateShow(parentPath: string, showName: string, showDate: string) {
+  async function handleCreateShow(
+    parentPath: string,
+    showName: string,
+    showDate: string,
+    folderName: string | null,
+  ) {
     setActionLoading(true)
     setLaunchError(null)
     try {
-      const summary = await createShow(parentPath, showName, showDate)
+      const summary = await createShow(parentPath, showName, showDate, folderName)
       setShowNewShowModal(false)
       await openShow(summary, 'config')
     } catch (err) {
@@ -267,7 +272,7 @@ function App() {
               onComplete={() => void refreshDashboard(loadedShow.path)}
             />
           )}
-          {activeView === 'spec' && <SpecView show={loadedShow} />}
+          {activeView === 'spec' && <SpecView key={loadedShow.path} show={loadedShow} />}
           {activeView === 'config' && (
             <ConfigView
               show={loadedShow}
@@ -309,8 +314,8 @@ function App() {
         <NewShowModal
           defaultParentPath={DEFAULT_PARENT}
           loading={actionLoading}
-          onCreate={(parentPath, showName, showDate) =>
-            void handleCreateShow(parentPath, showName, showDate)
+          onCreate={(parentPath, showName, showDate, folderName) =>
+            void handleCreateShow(parentPath, showName, showDate, folderName)
           }
           onClose={() => setShowNewShowModal(false)}
         />

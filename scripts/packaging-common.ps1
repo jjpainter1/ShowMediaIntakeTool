@@ -136,7 +136,25 @@ function Install-PythonPackages {
     return $LASTEXITCODE -eq 0
 }
 
+function ConvertTo-ProcessArgument {
+    # Quote one argument for a Windows command line (MSVCRT / CommandLineToArgvW rules).
+    param([AllowEmptyString()][string]$Value)
+
+    if ($Value -eq "") { return '""' }
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $escaped = $Value -replace '(\\*)"', '$1$1\"'
+    $escaped = $escaped -replace '(\\+)$', '$1$1'
+    return '"' + $escaped + '"'
+}
+
 function Invoke-AppPython {
+    # Run the app's Python attached to this console and return its exit code.
+    #
+    # Python inherits stdin, stdout, and stderr directly. Nothing goes through the
+    # PowerShell pipeline, so interactive prompts appear immediately and the only
+    # value this function returns is the exit code. (Using "& python" here made
+    # "exit (Invoke-AppPython ...)" capture the CLI's whole menu, leaving a blank
+    # window that was silently waiting for input.)
     param(
         [string]$InstallRoot,
         [Parameter(ValueFromRemainingArguments = $true)]
@@ -148,8 +166,21 @@ function Invoke-AppPython {
         throw "Python runtime not configured. Run scripts\setup.cmd first."
     }
     Set-PythonRuntimeEnvironment -InstallRoot $InstallRoot
-    & $pythonExe @ArgumentList
-    return $LASTEXITCODE
+
+    $quoted = @($ArgumentList | ForEach-Object { ConvertTo-ProcessArgument $_ })
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $pythonExe
+    $startInfo.Arguments = $quoted -join " "
+    $startInfo.UseShellExecute = $false
+    $startInfo.WorkingDirectory = (Get-Location).ProviderPath
+
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    try {
+        $process.WaitForExit()
+        return $process.ExitCode
+    } finally {
+        $process.Dispose()
+    }
 }
 
 function Get-PythonCandidatePaths {
@@ -604,13 +635,14 @@ function New-DesktopShortcut {
         [string]$Name,
         [string]$Arguments,
         [string]$WorkingDirectory,
-        [string]$IconLocation
+        [string]$IconLocation,
+        [string]$TargetPath = "powershell.exe"
     )
     $desktop = [Environment]::GetFolderPath("Desktop")
     $shortcutPath = Join-Path $desktop "$Name.lnk"
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = "powershell.exe"
+    $shortcut.TargetPath = $TargetPath
     $shortcut.Arguments = $Arguments
     $shortcut.WorkingDirectory = $WorkingDirectory
     if ($IconLocation) {
@@ -618,6 +650,99 @@ function New-DesktopShortcut {
     }
     $shortcut.Save()
     return $shortcutPath
+}
+
+function Get-HiddenGuiLaunchCommand {
+    # How the GUI desktop shortcut starts the launcher without a console window.
+    # Prefers wscript.exe + the .vbs (no window at all). Falls back to
+    # powershell.exe -WindowStyle Hidden (a brief flash) where Windows Script
+    # Host / VBScript has been removed or disabled.
+    param([string]$InstallRoot)
+
+    $launchScript = Join-Path $InstallRoot "scripts\Launch Show Media Intake Tool.ps1"
+    $vbs = Join-Path $InstallRoot "scripts\Launch Show Media Intake Tool.vbs"
+    $system32 = Join-Path $env:SystemRoot "System32"
+    $wscript = Join-Path $system32 "wscript.exe"
+    $vbscriptDll = Join-Path $system32 "vbscript.dll"
+    if ((Test-Path $vbs) -and (Test-Path $wscript) -and (Test-Path $vbscriptDll)) {
+        return [pscustomobject]@{
+            TargetPath = $wscript
+            Arguments  = "`"$vbs`""
+            Mode       = "wscript"
+        }
+    }
+    return [pscustomobject]@{
+        TargetPath = "powershell.exe"
+        Arguments  = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launchScript`""
+        Mode       = "powershell-hidden"
+    }
+}
+
+function Get-LauncherLogPath {
+    $dir = Get-SmitDataDir
+    if (-not $dir) {
+        $dir = [System.IO.Path]::GetTempPath()
+    }
+    return Join-Path $dir "launcher.log"
+}
+
+function Write-LauncherLog {
+    # Append one line to %LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log.
+    # Logging must never stop the app from starting, so failures are ignored.
+    param(
+        [string]$Message,
+        [ValidateSet("INFO", "WARN", "ERROR")]
+        [string]$Level = "INFO"
+    )
+    try {
+        $path = Get-LauncherLogPath
+        if ((Test-Path $path) -and ((Get-Item $path).Length -gt 1MB)) {
+            Move-Item -LiteralPath $path -Destination "$path.1" -Force
+        }
+        $stamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss zzz")
+        Add-Content -LiteralPath $path -Value "$stamp [$Level] [pid $PID] $Message" -Encoding UTF8
+    } catch {
+        # ignore
+    }
+}
+
+function Show-LauncherMessage {
+    # Plain-English Windows message box. The GUI launcher runs without a console,
+    # so this is how startup problems reach the operator. SMIT_LAUNCHER_NO_DIALOG=1
+    # (used by automated tests) logs instead of showing the box.
+    param(
+        [string]$Message,
+        [ValidateSet("Error", "Warning", "Information")]
+        [string]$Icon = "Error"
+    )
+    if ($env:SMIT_LAUNCHER_NO_DIALOG -eq "1") {
+        Write-LauncherLog -Level "INFO" -Message "Message box suppressed (SMIT_LAUNCHER_NO_DIALOG=1)."
+        return
+    }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        [System.Windows.Forms.MessageBox]::Show(
+            $Message,
+            "Show Media Intake Tool",
+            [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::$Icon
+        ) | Out-Null
+    } catch {
+        Write-LauncherLog -Level "WARN" -Message "Could not show message box: $($_.Exception.Message)"
+    }
+}
+
+function Get-LogTailText {
+    param(
+        [string]$Path,
+        [int]$Lines = 25
+    )
+    if (-not $Path -or -not (Test-Path $Path)) { return "" }
+    try {
+        return ((Get-Content -LiteralPath $Path -Tail $Lines -ErrorAction Stop) -join [Environment]::NewLine)
+    } catch {
+        return ""
+    }
 }
 
 function Test-InstallIntegrity {

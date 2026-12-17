@@ -165,6 +165,73 @@ def test_current_api_on_a_private_port() -> None:
             )
             assert status == 200, created
             show_path = created["path"]
+            assert Path(show_path).name == "20260615_TestShow", show_path
+
+            status, folder = _request(
+                port,
+                "/api/shows/folder-name",
+                token,
+                method="POST",
+                body={"show_name": "TestShow", "show_date": "2026-06-15"},
+            )
+            assert status == 200 and folder["default_folder_name"] == "20260615_TestShow", folder
+            assert folder["valid"] is True, folder
+
+            status, folder = _request(
+                port,
+                "/api/shows/folder-name",
+                token,
+                method="POST",
+                body={"show_name": "TestShow", "show_date": "2026-06-15", "folder_name": "CON"},
+            )
+            assert status == 200 and folder["valid"] is False, folder
+            assert folder["field"] == "folder_name" and "reserves" in folder["error"], folder
+
+            status, custom = _request(
+                port,
+                "/api/shows/create",
+                token,
+                method="POST",
+                body={
+                    "parent_path": str(parent),
+                    "show_name": "TestShow",
+                    "show_date": "2026-06-15",
+                    "folder_name": "Custom Show (B)",
+                },
+            )
+            assert status == 200 and Path(custom["path"]).name == "Custom Show (B)", custom
+
+            for bad in ("..\\escape", "a/b", "AUX", "bad:name", " lead"):
+                status, refused = _request(
+                    port,
+                    "/api/shows/create",
+                    token,
+                    method="POST",
+                    body={
+                        "parent_path": str(parent),
+                        "show_name": "TestShow",
+                        "show_date": "2026-06-15",
+                        "folder_name": bad,
+                    },
+                )
+                assert status == 400, (bad, status, refused)
+                assert "Folder name" in refused["detail"] or "reserves" in refused["detail"], refused
+            assert not (parent.parent / "escape").exists()
+
+            quoted_show = urllib.parse.quote(show_path)
+            status, spec = _request(port, f"/api/spec/status?path={quoted_show}", token)
+            assert status == 200 and spec["exists"] is False, spec
+            assert spec["filename"] == "TestShow_DeliverySpec.docx", spec
+            assert spec["size_bytes"] is None and spec["modified_at"] is None, spec
+            Path(spec["path"]).write_bytes(b"placeholder")
+            status, spec = _request(port, f"/api/spec/status?path={quoted_show}", token)
+            assert status == 200 and spec["exists"] is True and spec["size_bytes"] == 11, spec
+            assert "T" in spec["modified_at"], spec
+
+            status, missing = _request(
+                port, f"/api/spec/status?path={urllib.parse.quote(str(parent / 'nope'))}", token
+            )
+            assert status == 404, missing
 
             quoted = urllib.parse.quote(show_path)
             status, loaded = _request(port, f"/api/shows/load?path={quoted}", token)
@@ -225,7 +292,9 @@ def test_current_api_on_a_private_port() -> None:
                 shutil.rmtree(parent, ignore_errors=True)
             if v1_root is not None:
                 shutil.rmtree(v1_root, ignore_errors=True)
-    print("PASS  current API smoke (phase 6, token, create, config, migrate)")
+    print(
+        "PASS  current API smoke (phase 6, token, create, folder names, spec status, config, migrate)"
+    )
 
 
 def main() -> int:

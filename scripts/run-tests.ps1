@@ -44,6 +44,7 @@ $tests = @(
     "scripts\test_intake_safety.py",
     "scripts\test_runtime_discovery.py",
     "scripts\test_api_phase12.py",
+    "scripts\test_show_folder_name.py",
     "scripts\test_cli_noninteractive.py",
     "scripts\test_media_validation.py",
     "scripts\test_pick_folder_api.py"

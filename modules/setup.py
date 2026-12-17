@@ -107,19 +107,103 @@ def open_in_editor(file_path: Path) -> bool:
 # Setup mode
 # ---------------------------------------------------------------------------
 
-def show_folder_name(show_name: str, show_date: str) -> str:
-    """Build the on-disk folder name: ShowName_YYYYMMDD."""
+MAX_SHOW_FOLDER_NAME_LENGTH = 120
+
+# Characters Windows refuses in a file or folder name (/ and \ are checked separately).
+_WINDOWS_ILLEGAL_CHARS = '<>:"|?*'
+_RESERVED_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
+
+class ShowFolderNameError(ConfigError):
+    """The requested show folder name is not safe to create."""
+
+
+def _validated_show_name(show_name: str) -> str:
     name = show_name.strip()
+    if not name:
+        raise ConfigError("Show name is required.")
     if not FILENAME_SAFE.match(name):
         raise ConfigError(
             f"Show name '{name}' contains invalid characters. "
             "Only letters, digits, hyphens, and underscores are allowed."
         )
+    return name
+
+
+def _validated_show_date(show_date: str) -> date:
     try:
-        parsed = date.fromisoformat(show_date)
-    except ValueError as exc:
+        return date.fromisoformat(show_date)
+    except (TypeError, ValueError) as exc:
         raise ConfigError(f"Invalid show date: '{show_date}'") from exc
-    return f"{name}_{parsed.strftime('%Y%m%d')}"
+
+
+def default_show_folder_name(show_name: str, show_date: str) -> str:
+    """Default on-disk folder name: YYYYMMDD_ShowName, so folders sort by date."""
+    name = _validated_show_name(show_name)
+    parsed = _validated_show_date(show_date)
+    return f"{parsed.strftime('%Y%m%d')}_{name}"
+
+
+def show_folder_name(show_name: str, show_date: str) -> str:
+    """Backward-compatible alias for :func:`default_show_folder_name`."""
+    return default_show_folder_name(show_name, show_date)
+
+
+def validate_show_folder_name(folder_name: str) -> str:
+    """Return folder_name if it is safe to create as a single folder, else raise.
+
+    The same rules apply on every OS so a show folder made on Linux still opens
+    on a Windows media server. Errors are plain English for the operator.
+    """
+    if folder_name is None or not str(folder_name).strip():
+        raise ShowFolderNameError("Folder name can't be empty.")
+    name = str(folder_name)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ShowFolderNameError(
+            "Folder name can't contain control characters such as tabs or line breaks."
+        )
+    if "/" in name or "\\" in name:
+        raise ShowFolderNameError(
+            "Folder name can't contain / or \\. Enter a single folder name, not a path."
+        )
+    if ".." in name:
+        raise ShowFolderNameError("Folder name can't contain '..'.")
+    bad = sorted({ch for ch in name if ch in _WINDOWS_ILLEGAL_CHARS})
+    if bad:
+        raise ShowFolderNameError(
+            "Folder name can't contain these characters: " + " ".join(bad)
+        )
+    if name != name.strip(" ."):
+        raise ShowFolderNameError("Folder name can't start or end with a space or a dot.")
+    stem = name.split(".", 1)[0].strip().upper()
+    if stem in _RESERVED_DEVICE_NAMES:
+        raise ShowFolderNameError(
+            f"'{name}' can't be used because Windows reserves the name {stem} for devices."
+        )
+    if len(name) > MAX_SHOW_FOLDER_NAME_LENGTH:
+        raise ShowFolderNameError(
+            f"Folder name is too long ({len(name)} characters). "
+            f"Keep it to {MAX_SHOW_FOLDER_NAME_LENGTH} characters or fewer."
+        )
+    return name
+
+
+def resolve_show_folder_name(
+    show_name: str, show_date: str, folder_name: str | None = None
+) -> str:
+    """Folder name to create: the operator's custom name, or YYYYMMDD_ShowName.
+
+    Show name and date are always checked, even when a custom folder name is
+    given, because they still go into show_config.json.
+    """
+    default = default_show_folder_name(show_name, show_date)
+    if folder_name is None:
+        return default
+    return validate_show_folder_name(folder_name)
 
 
 def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) -> None:
@@ -148,13 +232,29 @@ def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) 
     )
 
 
-def create_new_show(parent_path: Path, show_name: str, show_date: str) -> Path:
-    """Create a new show folder with Media skeleton and starter config."""
+def create_new_show(
+    parent_path: Path,
+    show_name: str,
+    show_date: str,
+    folder_name: str | None = None,
+) -> Path:
+    """Create a new show folder with Media skeleton and starter config.
+
+    folder_name defaults to YYYYMMDD_ShowName; a custom name is validated by
+    :func:`validate_show_folder_name` first.
+    """
     if not parent_path.is_dir():
         raise ConfigError(f"Parent folder not found: {parent_path}")
 
-    folder_name = show_folder_name(show_name, show_date)
-    show_root = parent_path / folder_name
+    resolved_name = resolve_show_folder_name(show_name, show_date, folder_name)
+    show_root = parent_path / resolved_name
+    try:
+        if show_root.resolve().parent != parent_path.resolve():
+            raise ShowFolderNameError(
+                "Folder name must create a folder directly inside the parent folder."
+            )
+    except OSError as exc:
+        raise ShowFolderNameError(f"Folder name '{resolved_name}' is not a valid folder name.") from exc
     if show_root.exists():
         raise ConfigError(
             f"A show folder with this name already exists at: {show_root}"

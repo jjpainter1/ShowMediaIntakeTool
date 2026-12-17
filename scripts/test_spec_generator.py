@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.routes.spec import GenerateSpecBody, generate_spec_endpoint
+from backend.routes.spec import GenerateSpecBody, generate_spec_endpoint, spec_status_endpoint
 from modules.config import ConfigInvalidError, _build_show_config, validate_config
-from modules.spec_generator import generate_spec
+from modules.spec_generator import generate_spec, spec_doc_status, spec_output_filename
 
 _NO_SCREENS = "Add at least one screen in Config before generating the delivery spec."
 
@@ -488,6 +488,47 @@ def test_flat_intake_has_no_folder_tree() -> None:
     print("PASS  flat intake drops the folder tree and keeps the key rules")
 
 
+def test_spec_status_missing_then_existing() -> None:
+    data = _config()
+    config = _build_show_config(data)
+    assert spec_output_filename(config) == "AccuracyShow_DeliverySpec.docx"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "show_config.json").write_text(json.dumps(data), encoding="utf-8")
+        missing = spec_doc_status(root, config)
+        assert missing.exists is False
+        assert missing.filename == "AccuracyShow_DeliverySpec.docx"
+        assert missing.size_bytes is None and missing.modified_at is None
+        assert spec_status_endpoint(path=str(root))["exists"] is False
+
+        written = generate_spec(root, config)
+        status = spec_status_endpoint(path=str(root))
+        assert status["exists"] is True, status
+        assert status["path"] == str(written), status
+        assert status["size_bytes"] == written.stat().st_size > 0, status
+        # ISO-8601 with a UTC offset, e.g. 2026-12-17T10:45:00-05:00
+        assert "T" in status["modified_at"] and status["modified_at"][-6] in "+-", status
+        assert set(status) == {"exists", "filename", "path", "size_bytes", "modified_at"}
+    print("PASS  spec status reports missing, then the generated file's size and time")
+
+
+def test_spec_status_errors_are_plain_english() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            spec_status_endpoint(path=str(Path(tmp) / "missing"))
+        except HTTPException as exc:
+            assert exc.status_code == 404 and "not found" in str(exc.detail).lower()
+        else:
+            raise AssertionError("missing show folder should be 404")
+        try:
+            spec_status_endpoint(path=tmp)
+        except HTTPException as exc:
+            assert exc.status_code == 404, exc.status_code
+        else:
+            raise AssertionError("folder without show_config.json should be 404")
+    print("PASS  spec status refuses a missing folder or config in plain English")
+
+
 def main() -> int:
     tests = [
         test_uniform_screens_state_shared_specs,
@@ -504,6 +545,8 @@ def main() -> int:
         test_bad_bit_depth_is_plain_english,
         test_folder_tree_survives_any_screen_count,
         test_flat_intake_has_no_folder_tree,
+        test_spec_status_missing_then_existing,
+        test_spec_status_errors_are_plain_english,
     ]
     failures = 0
     for test in tests:

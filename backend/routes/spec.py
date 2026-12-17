@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from modules.config import ConfigInvalidError, ConfigNotFoundError, load_config
 from modules.setup import open_with_default_app
-from modules.spec_generator import SpecGenerationError, generate_spec
+from modules.spec_generator import SpecGenerationError, generate_spec, spec_doc_status
 
 router = APIRouter(prefix="/spec", tags=["spec"])
 
@@ -29,16 +29,28 @@ def _resolve_show_root(path: str) -> Path:
     return show_root
 
 
-@router.post("/generate")
-def generate_spec_endpoint(body: GenerateSpecBody) -> dict:
-    """Generate the delivery spec .docx from the show's saved configuration."""
-    show_root = _resolve_show_root(body.path)
+def _load_show_config(show_root: Path):
     try:
-        config = load_config(show_root)
+        return load_config(show_root)
     except ConfigNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ConfigInvalidError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/status")
+def spec_status_endpoint(path: str = Query(..., min_length=1, max_length=1000)) -> dict:
+    """Report whether the show's delivery spec .docx already exists on disk."""
+    show_root = _resolve_show_root(path)
+    config = _load_show_config(show_root)
+    return spec_doc_status(show_root, config).to_dict()
+
+
+@router.post("/generate")
+def generate_spec_endpoint(body: GenerateSpecBody) -> dict:
+    """Generate the delivery spec .docx from the show's saved configuration."""
+    show_root = _resolve_show_root(body.path)
+    config = _load_show_config(show_root)
 
     try:
         output_path = generate_spec(show_root, config)

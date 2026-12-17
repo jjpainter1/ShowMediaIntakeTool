@@ -1,4 +1,7 @@
 # CLI launcher for power users (desktop shortcut target).
+# Opens in a normal, visible console window. Python is attached directly to
+# this console (see Invoke-AppPython), so the menu and prompts show up and the
+# window closes with Python's own exit code.
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "packaging-common.ps1")
@@ -12,4 +15,5 @@ if (-not (Test-RuntimeReady -InstallRoot $InstallRoot)) {
 }
 
 Add-FfmpegToPath -InstallRoot $InstallRoot
-exit (Invoke-AppPython -InstallRoot $InstallRoot (Join-Path $InstallRoot "cli_intake.py"))
+$exitCode = Invoke-AppPython -InstallRoot $InstallRoot (Join-Path $InstallRoot "cli_intake.py")
+exit $exitCode

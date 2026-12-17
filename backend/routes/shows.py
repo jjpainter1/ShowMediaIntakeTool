@@ -25,7 +25,14 @@ from modules.dashboard_files import list_screen_file_details
 from modules.recent_shows import add_or_update, load_recent_shows, set_dashboard_view
 from modules.logsetup import unexpected_error_message
 from modules.screen_editor import ScreenEditorError, preview_range, suggest_next_token
-from modules.setup import create_new_show, ensure_media_structure, open_in_editor
+from modules.setup import (
+    ShowFolderNameError,
+    create_new_show,
+    default_show_folder_name,
+    ensure_media_structure,
+    open_in_editor,
+    validate_show_folder_name,
+)
 from modules.show_report import (
     gather_snapshot,
     parse_delivery_history,
@@ -36,6 +43,7 @@ from modules.show_report import (
 
 router = APIRouter(tags=["shows"])
 _screens_log = logging.getLogger("smit.screens")
+_shows_log = logging.getLogger("smit.shows")
 
 
 class RecentShowOut(BaseModel):
@@ -57,6 +65,22 @@ class CreateShowBody(BaseModel):
     parent_path: str
     show_name: str = Field(..., min_length=1)
     show_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # None means "use the default YYYYMMDD_ShowName folder name".
+    folder_name: str | None = Field(default=None, max_length=255)
+
+
+class ShowFolderNameBody(BaseModel):
+    show_name: str = Field(default="", max_length=255)
+    show_date: str = Field(default="", max_length=32)
+    folder_name: str | None = Field(default=None, max_length=255)
+
+
+class ShowFolderNameOut(BaseModel):
+    default_folder_name: str | None
+    folder_name: str | None
+    valid: bool
+    field: str | None = None
+    error: str | None = None
 
 
 class ConfigSaveBody(BaseModel):
@@ -308,11 +332,56 @@ def open_show_config(body: OpenConfigBody) -> dict:
     return {"opened": opened, "config_path": str(config_path)}
 
 
+@router.post("/shows/folder-name", response_model=ShowFolderNameOut)
+def check_show_folder_name(body: ShowFolderNameBody) -> ShowFolderNameOut:
+    """Default folder name for a new show, and whether a custom name is allowed.
+
+    The Create New Show form calls this as the operator types so the rules
+    live only in modules.setup.
+    """
+    default: str | None = None
+    default_error: str | None = None
+    default_field: str | None = None
+    try:
+        default = default_show_folder_name(body.show_name, body.show_date)
+    except ConfigError as exc:
+        default_error = str(exc)
+        default_field = "show_date" if "date" in default_error.lower() else "show_name"
+
+    name = default
+    if body.folder_name is not None:
+        try:
+            name = validate_show_folder_name(body.folder_name)
+        except ShowFolderNameError as exc:
+            return ShowFolderNameOut(
+                default_folder_name=default,
+                folder_name=body.folder_name,
+                valid=False,
+                field="folder_name",
+                error=str(exc),
+            )
+
+    if default_error:
+        return ShowFolderNameOut(
+            default_folder_name=None,
+            folder_name=name,
+            valid=False,
+            field=default_field,
+            error=default_error,
+        )
+    return ShowFolderNameOut(default_folder_name=default, folder_name=name, valid=True)
+
+
 @router.post("/shows/create", response_model=ShowSummaryOut)
 def create_show(body: CreateShowBody) -> ShowSummaryOut:
     parent = Path(body.parent_path)
     try:
-        show_root = create_new_show(parent, body.show_name, body.show_date)
+        show_root = create_new_show(
+            parent, body.show_name, body.show_date, folder_name=body.folder_name
+        )
+    except ShowFolderNameError as exc:
+        _shows_log.info("Create show refused folder name: %s", exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ConfigError as exc:
         raise _config_http_error(exc) from exc
 

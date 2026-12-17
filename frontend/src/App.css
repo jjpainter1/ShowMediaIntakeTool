@@ -1078,6 +1078,12 @@ button:disabled {
   color: #f0c0c0;
 }
 
+.banner-success {
+  background: #1f2e24;
+  border: 1px solid #2d5a3a;
+  color: #7fd99a;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1179,6 +1185,29 @@ button:disabled {
 .field-hint {
   color: #9a9d9f;
   font-size: 0.75rem;
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.8rem;
+  color: #5aacda;
+  cursor: pointer;
+}
+
+.btn-link:hover:not(:disabled),
+.btn-link:focus-visible {
+  color: #7ec8e3;
+  text-decoration: underline;
 }
 
 code {
@@ -2710,6 +2739,16 @@ code {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+
+.spec-existing-details {
+  margin: -0.5rem 0 1rem;
+  color: #a9c9b2;
+  font-size: 0.88rem;
+}
+
+.spec-existing .spec-result-title {
+  word-break: break-all;
 }
 
 /* -------------------------------------------------------------------------- */

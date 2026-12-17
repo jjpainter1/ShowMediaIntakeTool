@@ -307,10 +307,15 @@ export function migrateShow(path: string): Promise<{ backup_path: string; messag
   })
 }
 
+/**
+ * Create a show folder. folderName null means "use the default
+ * YYYYMMDD_ShowName folder name"; the backend validates custom names.
+ */
 export function createShow(
   parentPath: string,
   showName: string,
   showDate: string,
+  folderName: string | null = null,
 ): Promise<ShowSummary> {
   return apiRequest<ShowSummary>('/api/shows/create', {
     method: 'POST',
@@ -318,6 +323,31 @@ export function createShow(
       parent_path: parentPath,
       show_name: showName,
       show_date: showDate,
+      ...(folderName === null ? {} : { folder_name: folderName }),
+    }),
+  })
+}
+
+export type ShowFolderNameCheck = {
+  default_folder_name: string | null
+  folder_name: string | null
+  valid: boolean
+  field: 'show_name' | 'show_date' | 'folder_name' | null
+  error: string | null
+}
+
+/** Ask the backend for the default folder name and whether a custom one is allowed. */
+export function checkShowFolderName(
+  showName: string,
+  showDate: string,
+  folderName: string | null,
+): Promise<ShowFolderNameCheck> {
+  return apiRequest<ShowFolderNameCheck>('/api/shows/folder-name', {
+    method: 'POST',
+    body: JSON.stringify({
+      show_name: showName,
+      show_date: showDate,
+      ...(folderName === null ? {} : { folder_name: folderName }),
     }),
   })
 }
@@ -946,6 +976,20 @@ export function generateSpec(showPath: string): Promise<SpecGenerateResult> {
     method: 'POST',
     body: JSON.stringify({ path: showPath }),
   })
+}
+
+export type SpecDocStatus = {
+  exists: boolean
+  filename: string
+  path: string
+  size_bytes: number | null
+  /** ISO-8601 with the backend machine's UTC offset, or null when missing. */
+  modified_at: string | null
+}
+
+export function fetchSpecStatus(showPath: string): Promise<SpecDocStatus> {
+  const params = new URLSearchParams({ path: showPath })
+  return apiRequest<SpecDocStatus>(`/api/spec/status?${params.toString()}`)
 }
 
 export function openSpecFile(outputPath: string): Promise<{ opened: boolean; path: string }> {

@@ -1,4 +1,4 @@
-﻿# Show Media Intake Tool v2
+# Show Media Intake Tool v2
 
 A Windows desktop app for **validating, organizing, and delivering** media files for live events. It checks filenames and technical specs (codec, resolution, framerate, color, audio) against your show requirements, then copies approved files into the right folders—without deleting or moving content already on screens.
 
@@ -159,7 +159,7 @@ Issues confirmed in real-world use on v2.1.x. Fixes are planned; see [PROGRESS.m
 
 | Issue | What you see | Workaround |
 |-------|----------------|------------|
-| **Launcher terminal stays visible** | A black PowerShell/Terminal window opens when you launch from the desktop shortcut and stays open until you close the app (shows “Starting backend…” / “Backend ready”). | Safe to ignore—the GUI is the app. The window is the launcher script, not the backend. Close it only after closing the app if you want to stop the backend manually. |
+| **Launcher terminal stays visible** (fixed after v2.2.2) | Older shortcuts open a black PowerShell window (“Starting backend…”) that stays until you close the app. | Run `scripts\setup.cmd` again to recreate the shortcut. It now starts the launcher hidden; startup steps go to `%LOCALAPPDATA%\ShowMediaIntakeTool\launcher.log` and any startup problem shows a message box. |
 
 ---
 

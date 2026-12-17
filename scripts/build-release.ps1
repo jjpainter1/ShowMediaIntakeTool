@@ -116,6 +116,7 @@ $scriptFiles = @(
     "start-backend.ps1"
     "Launch Show Media Intake Tool.ps1"
     "Launch Show Media Intake Tool.cmd"
+    "Launch Show Media Intake Tool.vbs"
     "Launch Show Media Intake Tool (CLI).ps1"
     "stop-backend.ps1"
 )

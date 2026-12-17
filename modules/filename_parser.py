@@ -22,7 +22,8 @@ _AUD = r"AUD"
 
 _PREFIX_STRICT_PAT = rf"(?:{_SCR_NUM}|{_SCR_WIDE}|{_SCR_ALL}|{_AUD})"
 _SLUG_PAT = r"[A-Za-z0-9][A-Za-z0-9-]*"
-_VERSION_PAT = r"v\d+"
+# Version tokens accept the prefix in either letter case (v01 and V01 are the same).
+_VERSION_PAT = r"[vV]\d+"
 _DATE_PAT = r"\d{8}"
 _INITIALS_PAT = r"[A-Za-z]{2,3}"
 
@@ -31,6 +32,29 @@ _FULL_RE = re.compile(
 )
 _PREFIX_STRICT_RE = re.compile(rf"^({_PREFIX_STRICT_PAT})$")
 _PREFIX_LOOSE_RE = re.compile(r"^(?:SCR[A-Za-z0-9-]*|AUD)$", re.IGNORECASE)
+
+
+def version_pattern(prefix: str) -> str:
+    """Regex fragment for a version token: the prefix in any letter case, then digits."""
+    if not prefix:
+        return r"\d+"
+    return rf"(?i:{re.escape(prefix)})\d+"
+
+
+def parse_version_number(value: str, prefix: str = "v") -> int | None:
+    """Return the number in a version token such as v01 or V01, or None if it is not one."""
+    if not re.fullmatch(version_pattern(prefix), value or ""):
+        return None
+    return int(value[len(prefix):])
+
+
+def describe_version_prefix(prefix: str) -> str:
+    """Plain-English description of the accepted prefix, e.g. "'v' or 'V'"."""
+    if prefix.lower() == prefix.upper():
+        return f"'{prefix}'"
+    if len(prefix) == 1:
+        return f"'{prefix.lower()}' or '{prefix.upper()}'"
+    return f"'{prefix}' (any letter case)"
 
 ALLOWED_TOKENS = frozenset({"screen", "content", "version", "date", "show_token", "initials"})
 DEFAULT_TOKENS = ["screen", "content", "version", "date"]
@@ -187,8 +211,7 @@ def _build_convention_regex(config: ShowConfig) -> re.Pattern[str] | None:
         elif token == "content":
             group_parts.append(f"(?P<content>{_SLUG_PAT})")
         elif token == "version":
-            prefix = re.escape(convention.version_prefix)
-            group_parts.append(f"(?P<version>{prefix}\\d+)")
+            group_parts.append(f"(?P<version>{version_pattern(convention.version_prefix)})")
         elif token == "date":
             group_parts.append(r"(?P<date>\d{8})")
         elif token == "show_token":
@@ -274,7 +297,7 @@ def _collect_flexible_tokens(
     for index, part in enumerate(parts):
         if index in used:
             continue
-        if re.match(rf"^{re.escape(prefix)}\d+$", part):
+        if parse_version_number(part, prefix) is not None:
             found["version"] = part
             used.add(index)
             break
@@ -367,13 +390,17 @@ def _full_match_from_groups(
     if "version" in tokens:
         version_str = groups.get("version", "")
         prefix = convention.version_prefix
-        if not version_str.startswith(prefix):
+        parsed_version = parse_version_number(version_str, prefix)
+        if parsed_version is None:
             return PartialMatch(
                 screen_prefix=screen,
                 original=filename,
-                problems=[f"Version '{version_str}' must start with '{prefix}'"],
+                problems=[
+                    f"Version '{version_str}' must start with "
+                    f"{describe_version_prefix(prefix)} followed by digits"
+                ],
             )
-        version_num = int(version_str[len(prefix):])
+        version_num = parsed_version
     else:
         version_num = 0
 
@@ -472,8 +499,10 @@ def _validate_token_field(token: str, value: str, config: ShowConfig) -> list[st
         prefix = convention.version_prefix
         if not value:
             problems.append(_missing_token_message(token, config))
-        elif not re.match(rf"^{re.escape(prefix)}\d+$", value):
-            problems.append(f"Version '{value}' must be {prefix} followed by digits")
+        elif parse_version_number(value, prefix) is None:
+            problems.append(
+                f"Version '{value}' must be {describe_version_prefix(prefix)} followed by digits"
+            )
     elif token == "date":
         date_token = value.split(".")[0] if value else ""
         if not date_token:
@@ -509,7 +538,7 @@ def _parse_legacy(filename: str) -> ParseResult:
             parsed=ParsedFilename(
                 screen_prefix=prefix,
                 slug=slug,
-                version=int(version_str[1:]),
+                version=parse_version_number(version_str, "v") or 0,
                 date=parsed_date,
                 extension=ext,
                 is_loop=slug.endswith("-LOOP"),
@@ -575,13 +604,13 @@ def _diagnose_legacy(parts: list[str], prefix: str) -> list[str]:
         )
 
     if len(parts) < 3 or not parts[2]:
-        problems.append("Missing version field (expected v##, e.g. v01)")
+        problems.append("Missing version field (expected v## or V##, e.g. v01)")
         return problems
 
     version = parts[2]
     if not re.match(rf"^{_VERSION_PAT}$", version):
         problems.append(
-            f"Version '{version}' is invalid — must start with lowercase 'v' followed by digits (e.g. v01)"
+            f"Version '{version}' is invalid — must start with 'v' or 'V' followed by digits (e.g. v01)"
         )
 
     if len(parts) < 4 or not parts[3]:

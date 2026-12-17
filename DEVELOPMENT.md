@@ -134,7 +134,9 @@ npm run dev
 | POST | `/api/shows/screens/validate` | Check a screen list with the rules a save uses (`{ screens, intake_mode }`). Returns `{ ok, errors, warnings }`, each `{ index, field, message, level }`. A blank display name is a warning. |
 | POST | `/api/shows/screens/preview-range` | Preview a screen id range. Existing ids are skipped, including ids that differ only by case. Each resolution side has to be from 1 to 32768. |
 | POST | `/api/shows/migrate?path=` | v1 → v2 migration with backup |
-| POST | `/api/shows/create` | Create folder + starter config |
+| POST | `/api/shows/create` | Create folder + starter config (`{ parent_path, show_name, show_date, folder_name? }`). The folder defaults to `YYYYMMDD_ShowName`; a custom `folder_name` is validated in `modules/setup.py` (400 with a plain-English `detail` if refused). |
+| POST | `/api/shows/folder-name` | Default folder name and custom-name check for the Create New Show form (`{ show_name, show_date, folder_name? }` → `{ default_folder_name, folder_name, valid, field, error }`). |
+| GET | `/api/spec/status?path=` | Whether `<ShowName>_DeliverySpec.docx` already exists: `{ exists, filename, path, size_bytes, modified_at }` (ISO-8601 with UTC offset). |
 | POST | `/api/intake/scan` | Build intake plan (sync) |
 | POST | `/api/intake/execute` | Execute intake plan (sync) |
 | WS | `/api/intake/scan/ws` | Scan with live progress |

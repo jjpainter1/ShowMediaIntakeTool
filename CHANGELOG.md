@@ -4,6 +4,14 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## Unreleased
 
+### Test patterns (PR 1: data model and rules)
+
+- `show_config.json` accepts optional test pattern settings: `screen_type`, `panel_resolution`, `blend`, and `test_pattern` on each screen, and `test_patterns` for the whole show. Schema stays 2. Shows without these keys load and save exactly as before.
+- Show-wide defaults include the info block with a master on/off switch, the layers, projection square size, LED gray colors and line widths, and an optional solid horizontal alignment line (color, thickness, vertical position, and whether it is drawn above or below the info block).
+- Loading ignores missing keys silently. A value that is not recognized falls back to its default with one plain note. Saving refuses invalid values with a plain-English message. Unknown keys are kept.
+- Display names may now contain spaces and `. ( ) &`, up to 64 characters, with no leading, trailing, or doubled spaces. Screen ids keep the strict letters, digits, hyphen, and underscore rule.
+- New `POST /api/test-patterns/check` validates and resolves settings and returns derived counts, info block text, file names, and size warnings. Nothing is written to disk. There is no visible change in the app yet.
+
 ### Screens
 
 - Config → Screens reorders screens by dragging a handle, or with Up, Down, and Alt+Arrow. The new order is the order of the `screens` array in `show_config.json`. A reorder does not change anything else in the file.

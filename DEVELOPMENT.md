@@ -103,6 +103,8 @@ scripts\npm-dev.cmd
 
 Runs the Python scripts registered in `scripts\run-tests.ps1` (filename parser, intake routing, media intake, config resilience, spec generator, screen editor, intake safety, runtime discovery, API smoke, CLI, media validation, and folder picker API). The runner points `LOCALAPPDATA` at a temporary directory. The API smoke test starts its own backend on an ephemeral port and does not bind port **18080** or read the developer profile. Frontend checks: `npm test` in `frontend` (vitest).
 
+Test pattern rules live in `modules/test_patterns.py` and are covered by `scripts\test_test_patterns.py`. The approved mockups, the feature spec, and shared conformance cases are in [docs/specs/test-patterns/](docs/specs/test-patterns/) and `docs/specs/fixtures/test_pattern_cases.json`.
+
 Delivery-spec wording is defined in [docs/specs/spec-sheet-accuracy.md](docs/specs/spec-sheet-accuracy.md). `scripts\test_spec_generator.py` builds sample documents and reads the cell text back.
 
 To simulate a crash after a config file has been written but before it replaces the live file, set `SMIT_ENABLE_FAULTS=1` and `SMIT_FAULT=config_before_replace`. The process exits after the temporary file is flushed. The next save removes that leftover part file. Leave both variables unset in normal use.
@@ -140,6 +142,7 @@ npm run dev
 | WS | `/api/intake/scan/ws` | Scan with live progress |
 | WS | `/api/intake/execute/ws` | Execute with live progress |
 | GET | `/api/system/pick-folder?title=` | Native folder picker |
+| POST | `/api/test-patterns/check` | Check and resolve test pattern settings for the editor's current values (`{ show_name, screens, test_patterns }`). Returns `{ ok, errors, warnings, folder, screens }`; each screen has its canvas, resolved settings, derived counts, info block text, file name, and `render` (`ok`, `warn_large`, `too_large`). Nothing is written to disk. |
 
 CORS allows `http://localhost:1420` and Tauri origins (`http://tauri.localhost`).
 

@@ -15,7 +15,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.auth import ALLOWED_ORIGINS, TokenMiddleware
 from backend.instance import instance
-from backend.routes import codecs, health, intake, presets, shows, spec, system
+from backend.routes import (
+    codecs,
+    health,
+    intake,
+    presets,
+    shows,
+    spec,
+    system,
+    test_patterns,
+)
 from backend.runtime import new_instance_id, read_app_version
 
 app = FastAPI(
@@ -42,6 +51,7 @@ app.include_router(presets.router, prefix="/api")
 app.include_router(codecs.router, prefix="/api")
 app.include_router(spec.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
+app.include_router(test_patterns.router, prefix="/api")
 
 
 @app.on_event("startup")

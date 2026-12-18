@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { evaluateMathExpr, splitResolution } from '../../lib/mathExpr'
 import type { CSSProperties, PointerEvent, KeyboardEvent } from 'react'
 import type { FieldErrors } from '../../lib/configValidation'
 import { AspectCard } from './AspectCard'
@@ -112,6 +113,147 @@ function CompactChoice({
         />
       )}
     </label>
+  )
+}
+
+
+function CustomResolutionFields({
+  label,
+  resolution,
+  invalid,
+  onCommit,
+}: {
+  label: string
+  resolution: string
+  invalid: boolean
+  onCommit: (resolution: string) => void
+}) {
+  const parts = splitResolution(resolution)
+  const [wDraft, setWDraft] = useState(parts ? parts.w : '')
+  const [hDraft, setHDraft] = useState(parts ? parts.h : '')
+  const [wBad, setWBad] = useState(false)
+  const [hBad, setHBad] = useState(false)
+  const committedW = parts ? parts.w : ''
+  const committedH = parts ? parts.h : ''
+
+  // Follow outside changes (undo, reload, duplicate) unless the user is mid-edit.
+  // Adjusting state during render is the React-recommended pattern for this.
+  const [seenW, setSeenW] = useState(committedW)
+  const [seenH, setSeenH] = useState(committedH)
+  if (seenW !== committedW) {
+    setSeenW(committedW)
+    if (!(wDraft === committedW || (committedW !== '' && evaluateMathExpr(wDraft) === Number(committedW)))) {
+      setWDraft(committedW)
+    }
+    setWBad(false)
+  }
+  if (seenH !== committedH) {
+    setSeenH(committedH)
+    if (!(hDraft === committedH || (committedH !== '' && evaluateMathExpr(hDraft) === Number(committedH)))) {
+      setHDraft(committedH)
+    }
+    setHBad(false)
+  }
+
+  function commit(axis: 'w' | 'h') {
+    const raw = axis === 'w' ? wDraft : hDraft
+    const setBad = axis === 'w' ? setWBad : setHBad
+    const setDraft = axis === 'w' ? setWDraft : setHDraft
+    if (raw.trim() === '') {
+      setBad(false)
+      return
+    }
+    const value = evaluateMathExpr(raw)
+    if (value === null) {
+      setBad(true)
+      return
+    }
+    setBad(false)
+    setDraft(String(value))
+    const otherRaw = axis === 'w' ? hDraft : wDraft
+    const other = evaluateMathExpr(otherRaw) ?? (axis === 'w' ? (committedH ? Number(committedH) : null) : committedW ? Number(committedW) : null)
+    if (other === null) {
+      return
+    }
+    const w = axis === 'w' ? value : other
+    const h = axis === 'w' ? other : value
+    const next = `${w}x${h}`
+    if (next !== resolution) {
+      onCommit(next)
+    }
+  }
+
+  function onTyped(axis: 'w' | 'h', raw: string) {
+    if (axis === 'w') {
+      setWDraft(raw)
+      setWBad(false)
+    } else {
+      setHDraft(raw)
+      setHBad(false)
+    }
+    // Plain numbers update the resolution right away once both sides are plain numbers.
+    const wText = axis === 'w' ? raw : wDraft
+    const hText = axis === 'w' ? hDraft : raw
+    if (/^\d+$/.test(wText.trim()) && /^\d+$/.test(hText.trim())) {
+      const w = Number(wText)
+      const h = Number(hText)
+      if (w > 0 && h > 0) {
+        const next = `${w}x${h}`
+        if (next !== resolution) {
+          onCommit(next)
+        }
+      }
+    }
+  }
+
+  return (
+    <div className="screen-custom-resolution">
+      <label>
+        <span>Width</span>
+        <input
+          value={wDraft}
+          placeholder="192*4"
+          inputMode="text"
+          className={wBad || invalid ? 'is-invalid' : undefined}
+          aria-invalid={wBad || invalid ? true : undefined}
+          aria-label={`Custom width for ${label}`}
+          data-screen-field="resolution"
+          onChange={(event) => onTyped('w', event.target.value)}
+          onBlur={() => commit('w')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit('w')
+            }
+          }}
+        />
+      </label>
+      <span className="screen-custom-resolution-x" aria-hidden="true">
+        x
+      </span>
+      <label>
+        <span>Height</span>
+        <input
+          value={hDraft}
+          placeholder="192*8"
+          inputMode="text"
+          className={hBad || invalid ? 'is-invalid' : undefined}
+          aria-invalid={hBad || invalid ? true : undefined}
+          aria-label={`Custom height for ${label}`}
+          onChange={(event) => onTyped('h', event.target.value)}
+          onBlur={() => commit('h')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit('h')
+            }
+          }}
+        />
+      </label>
+      <span className="screen-custom-resolution-hint">
+        {wBad || hBad ? 'Enter a number or math like 192*4' : 'Math ok: *, /, +, -'}
+      </span>
+    </div>
   )
 }
 
@@ -288,14 +430,11 @@ export function ScreenCard({
               <option value="__custom__">Custom…</option>
             </select>
             {resolutionChoice === '__custom__' && (
-              <input
-                value={resolution}
-                placeholder="3840x1080"
-                className={resolutionError ? 'is-invalid' : undefined}
-                aria-invalid={resolutionError ? true : undefined}
-                data-screen-field="resolution"
-                aria-label={`Custom resolution for ${label}`}
-                onChange={(event) => onPatch({ resolution: event.target.value })}
+              <CustomResolutionFields
+                label={label}
+                resolution={resolution}
+                invalid={Boolean(resolutionError)}
+                onCommit={(next) => onPatch({ resolution: next })}
               />
             )}
             {resolutionError && <span className="config-field-error">{resolutionError}</span>}
@@ -305,7 +444,7 @@ export function ScreenCard({
             <select
               aria-label={`Screen type for ${label}`}
               data-screen-field="screen_type"
-              value={screen.screen_type ?? 'display'}
+              value={screen.screen_type ?? 'projection'}
               onChange={(event) => {
                 const next = event.target.value as 'led' | 'projection' | 'display'
                 onPatch(

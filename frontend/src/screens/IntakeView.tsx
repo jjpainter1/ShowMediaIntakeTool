@@ -479,7 +479,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
 
   if (phase === 'plan' && scanResult) {
     return (
-      <div className="intake">
+      <div className="intake intake-plan-wide">
         <header className="intake-plan-header">
           <div>
             <h1>Intake Plan · {show.show_name}</h1>

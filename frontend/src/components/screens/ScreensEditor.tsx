@@ -214,6 +214,7 @@ export function ScreensEditor({
         id: result.token,
         name: '',
         resolution: '1920x1080',
+        screen_type: 'projection',
       }
       if (perScreen) {
         created.expected_specs = {

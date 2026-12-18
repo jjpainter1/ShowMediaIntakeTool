@@ -117,7 +117,7 @@ export function TestPatternsTab({
   }
 
   const activeStyle = selectedScreen ? effectiveScreenStyle(selectedScreen) : 'projection'
-  const activeScreenType = selectedScreen ? effectiveScreenType(selectedScreen) : 'display'
+  const activeScreenType = selectedScreen ? effectiveScreenType(selectedScreen) : 'projection'
   const showPanelSize =
     activeScreenType === 'led' || activeStyle === 'led_color' || activeStyle === 'led_gray'
   // On a non-LED screen the panel size only sets the grid squares, so say so.

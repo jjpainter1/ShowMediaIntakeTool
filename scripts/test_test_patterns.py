@@ -174,7 +174,7 @@ def test_lines_and_names() -> None:
         "resolution": "2688 × 1152 px",
         "count": "Panels: 14 × 6 (192 × 192 px)",
         "ratio": "Ratio: 2.33 : 1",
-        "generated": "Generated 2026-12-18 · LED",
+        "generated": "Generated 2026-12-18 · LED Color",
     }, lines
     assert tp.pattern_filename("SCR01", "Demo", 10, 20) == "SCR01_Demo_TestPattern_10x20.png"
     for bad in ("../x", "a/b", "a\\\\b", "C:", "CON.", "", "a b", None, "a\x00"):
@@ -235,11 +235,11 @@ def test_validation_messages() -> None:
         (dict(led, resolution="1920x1080", panel_resolution="1x1"),
          "That would be 2,073,600 panels. Check the panel size."),
         (dict(led, test_pattern={"style": "sparkle"}),
-         "Pattern style has to be LED colour, LED gray, Projection or Blended projection."),
-        (dict(led, test_pattern={"style": "projection_blend"}), "Blended projection needs a blend layout for SCR01."),
+         "Pattern style has to be LED Color, LED Gray, Projection or Blended Projection."),
+        (dict(led, test_pattern={"style": "projection_blend"}), "Blended Projection needs a blend layout for SCR01."),
         (dict(led, test_pattern={"style": "projection"},
              blend={"displays": {"cols": 2, "rows": 1}, "display_resolution": "1920x1080"}),
-         "A blend layout only works with the Blended projection style (SCR01)."),
+         "A blend layout only works with the Blended Projection style (SCR01)."),
     ]
     for screen, expected in cases:
         errors = screen_errors(screen)
@@ -385,7 +385,7 @@ def test_backward_compatibility_and_round_trip() -> None:
     before = (root / "show_config.json").read_bytes()
     config = load_config(root)
     assert config.schema_version == 2
-    assert config.screens[0].screen_type == "display"
+    assert config.screens[0].screen_type == "projection"
     assert config.screens[0].panel_resolution == "192x192"
     assert config.screens[0].blend is None and config.screens[0].test_pattern is None
     assert config.test_patterns is None
@@ -422,11 +422,11 @@ def test_load_is_permissive() -> None:
     ])
     data["test_patterns"] = {"projection": {"square_px": 9999}, "horizontal_line": {"color": "#12"}}
     config = load_config(write_show(data))
-    assert config.screens[0].screen_type == "display"
+    assert config.screens[0].screen_type == "projection"
     assert config.screens[0].panel_resolution == "192x192"
     assert config.screens[1].screen_type == "led"
     notes = config.load_notes
-    assert 'screens[0].screen_type "ledd" was not recognised; using display.' in notes, notes
+    assert 'screens[0].screen_type "ledd" was not recognised; using projection.' in notes, notes
     assert 'screens[0].panel_resolution "nope" was not recognised; using 192x192.' in notes, notes
     assert any(n.startswith("test_patterns.projection.square_px") for n in notes), notes
     assert any("horizontal_line.color" in n for n in notes), notes

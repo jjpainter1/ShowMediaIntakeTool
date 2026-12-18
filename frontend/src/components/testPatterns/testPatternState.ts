@@ -6,10 +6,10 @@ export type ScreenDraft = ShowConfigData['screens'][number]
 export type OverrideGroupKey = 'info' | 'layers' | 'horizontal_line' | 'projection' | 'led_gray'
 
 export const STYLE_OPTIONS: { value: PatternStyle; label: string; shortLabel: string }[] = [
-  { value: 'led_color', label: 'LED colour', shortLabel: 'LED · colour' },
-  { value: 'led_gray', label: 'LED gray', shortLabel: 'LED · gray' },
+  { value: 'led_color', label: 'LED Color', shortLabel: 'LED Color' },
+  { value: 'led_gray', label: 'LED Gray', shortLabel: 'LED Gray' },
   { value: 'projection', label: 'Projection', shortLabel: 'Projection' },
-  { value: 'projection_blend', label: 'Blended projection', shortLabel: 'Blended' }
+  { value: 'projection_blend', label: 'Blended Projection', shortLabel: 'Blended' }
 ]
 
 export const SCREEN_TYPE_OPTIONS: { value: ScreenType; label: string }[] = [
@@ -76,7 +76,7 @@ export const DEFAULT_BLEND_LAYOUT: BlendLayout = {
 }
 
 export function effectiveScreenType(screen: ScreenDraft): ScreenType {
-  return screen.screen_type ?? 'display'
+  return screen.screen_type ?? 'projection'
 }
 
 export function effectiveScreenStyle(screen: ScreenDraft): PatternStyle {

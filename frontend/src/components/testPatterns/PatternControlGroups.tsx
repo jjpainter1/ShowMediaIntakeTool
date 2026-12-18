@@ -113,15 +113,18 @@ export const PatternControlGroups = ({
     checked,
     onChange,
     disabled = false,
+    title,
   }: {
     label: string
     checked: boolean
     onChange: (checked: boolean) => void
     disabled?: boolean
+    title?: string
   }) => (
     <button
       type="button"
       role="checkbox"
+      title={title}
       aria-checked={checked}
       disabled={disabled}
       className={`tp-toggle-pill ${checked ? 'tp-toggle-pill-active' : ''} ${
@@ -207,9 +210,9 @@ export const PatternControlGroups = ({
           >
             {/* 7 info line toggles */}
             {([
-              { key: 'project_name', label: 'Project name' },
+              { key: 'project_name', label: 'Project Name' },
               { key: 'screen_id', label: 'Screen ID' },
-              { key: 'display_name', label: 'Display name' },
+              { key: 'display_name', label: 'Display Name' },
               { key: 'resolution', label: 'Resolution' },
               { key: 'count', label: 'Count' },
               { key: 'ratio', label: 'Ratio' },
@@ -261,22 +264,42 @@ export const PatternControlGroups = ({
           className="tp-group-body"
         >
           {[
-            { key: 'panel_labels', label: 'Panel labels' },
-            { key: 'edge_labels', label: 'Edge labels' },
+            { key: 'panel_labels', label: 'Panel Labels' },
+            { key: 'edge_labels', label: 'Edge Labels' },
             { key: 'circles', label: 'Circles' },
             { key: 'diagonals', label: 'Diagonals' },
             { key: 'crosshair', label: 'Crosshair' },
             { key: 'grid', label: 'Grid' },
-          ].map((item) => (
-            <TogglePill
-              key={item.key}
-              label={item.label}
-              checked={(layers as Record<string, boolean>)[item.key]}
-              onChange={(checked) =>
-                onChangeLayers({ [item.key]: checked } as Partial<PatternLayerSettings>)
-              }
-            />
-          ))}
+          ].map((item) => {
+            // Layer toggles that only apply to some styles are disabled on the others.
+            const isProjectionStyle = style === 'projection' || style === 'projection_blend'
+            const isLedStyle = style === 'led_color' || style === 'led_gray'
+            const panelOff = mode === 'screen' && item.key === 'panel_labels' && isProjectionStyle
+            const edgeOff = mode === 'screen' && item.key === 'edge_labels' && isLedStyle
+            const disabled = panelOff || edgeOff
+            const title = panelOff
+              ? 'Only used on LED Color and LED Gray styles'
+              : edgeOff
+                ? 'Only used on Projection and Blended Projection styles'
+                : undefined
+            return (
+              <span
+                key={item.key}
+                className={'tp-toggle-pill-wrap' + (disabled ? ' tp-toggle-pill-wrap-disabled' : '')}
+                title={title}
+              >
+                <TogglePill
+                  label={item.label}
+                  checked={(layers as Record<string, boolean>)[item.key]}
+                  onChange={(checked) =>
+                    onChangeLayers({ [item.key]: checked } as Partial<PatternLayerSettings>)
+                  }
+                  disabled={disabled}
+                  title={title}
+                />
+              </span>
+            )
+          })}
         </div>
       </section>
 
@@ -440,7 +463,7 @@ export const PatternControlGroups = ({
         style === 'projection_blend') && (
         <section className="tp-group">
           <GroupHeader
-            title={mode === 'defaults' ? 'Projection Options' : 'Style Options: Projection'}
+            title={mode === 'defaults' ? 'Projection Options' : style === 'projection_blend' ? 'Style Options: Blended Projection' : 'Style Options: Projection'}
             overrideGroupKey="projection"
             mode={mode}
             usingDefaults={getInherited('projection')}
@@ -475,11 +498,11 @@ export const PatternControlGroups = ({
           >
             {/* Color pickers */}
             {([
-              { key: 'panel_color_1', label: 'Panel colour 1' },
-              { key: 'panel_color_2', label: 'Panel colour 2' },
-              { key: 'grid_color', label: 'Grid colour' },
-              { key: 'text_color', label: 'Text colour' },
-              { key: 'crosshair_color', label: 'Crosshair colour' },
+              { key: 'panel_color_1', label: 'Panel Color 1' },
+              { key: 'panel_color_2', label: 'Panel Color 2' },
+              { key: 'grid_color', label: 'Grid Color' },
+              { key: 'text_color', label: 'Text Color' },
+              { key: 'crosshair_color', label: 'Crosshair Color' },
             ] as const).map((item) => (
               <ColorInputGroup
                 key={item.key}

@@ -31,13 +31,13 @@ STYLES = ("led_color", "led_gray", "projection", "projection_blend")
 LED_STYLES = ("led_color", "led_gray")
 
 STYLE_LABELS = {
-    "led_color": "LED",
-    "led_gray": "LED gray",
+    "led_color": "LED Color",
+    "led_gray": "LED Gray",
     "projection": "Projection",
-    "projection_blend": "Blended projection",
+    "projection_blend": "Blended Projection",
 }
 
-DEFAULT_SCREEN_TYPE = "display"
+DEFAULT_SCREEN_TYPE = "projection"
 DEFAULT_PANEL_RESOLUTION = "192x192"
 
 OUTPUT_FOLDER_PARTS = ("Media", "_REFERENCE", "TestPatterns")
@@ -540,7 +540,7 @@ def _read_screen(screen: dict, *, strict: bool, where: str, label: str) -> _Scre
             bad(
                 "screen_type",
                 "Screen type has to be LED, Projection or Display.",
-                f'{where}.screen_type "{_shown(value)}" was not recognised; using display.',
+                f'{where}.screen_type "{_shown(value)}" was not recognised; using projection.',
             )
 
     if screen.get("panel_resolution") is not None:
@@ -575,7 +575,7 @@ def _read_screen(screen: dict, *, strict: bool, where: str, label: str) -> _Scre
                 else:
                     bad(
                         "test_pattern",
-                        "Pattern style has to be LED colour, LED gray, Projection or Blended projection.",
+                        "Pattern style has to be LED Color, LED Gray, Projection or Blended Projection.",
                         f'{where}.test_pattern.style "{_shown(style)}" was not recognised; using the default style.',
                     )
             if tp.get("overrides") is not None:
@@ -638,9 +638,9 @@ def resolve_screen(
         blend_problems, layout = _blend_problems(read.blend_raw, label)
         errors.extend(("blend", message) for message in blend_problems)
         if style != "projection_blend":
-            errors.append(("blend", f"A blend layout only works with the Blended projection style ({label})."))
+            errors.append(("blend", f"A blend layout only works with the Blended Projection style ({label})."))
     elif style == "projection_blend":
-        errors.append(("blend", f"Blended projection needs a blend layout for {label}."))
+        errors.append(("blend", f"Blended Projection needs a blend layout for {label}."))
     settings["blend"] = copy.deepcopy(read.blend_raw) if isinstance(read.blend_raw, dict) else None
 
     derived: dict = {}

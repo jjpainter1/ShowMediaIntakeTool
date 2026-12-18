@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode, RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type { TestPatternScreenResult } from '../../lib/api'
 import { resolvedScreenToPatternSettings } from '../../lib/testPatternExport'
 import {
@@ -29,17 +31,292 @@ function measureTextWidth(text: string, font: string): number {
   return sharedMeasureCtx.measureText(text).width
 }
 
+export const MIN_ZOOM = 0.25
+export const MAX_ZOOM = 4
+const ZOOM_STEP = 1.25
+// Above this size the canvas is rendered at the fitted size instead of native size.
+const NATIVE_RENDER_MAX_PIXELS = 40_000_000
+
+type ZoomState = { mode: 'fit' } | { mode: 'zoom'; scale: number }
+
+const FIT: ZoomState = { mode: 'fit' }
+
+function clampZoom(scale: number): number {
+  if (!Number.isFinite(scale)) return 1
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale))
+}
+
+type Size = { w: number; h: number }
+
+/** Measures the content box of an element, updated on resize. */
+function useElementSize(ref: RefObject<HTMLElement | null>, active: boolean): Size {
+  const [size, setSize] = useState<Size>({ w: 0, h: 0 })
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !active) return
+    const update = () => {
+      const w = el.clientWidth
+      const h = el.clientHeight
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }))
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [ref, active])
+  return size
+}
+
+/**
+ * Shared zoom, pan and render logic for one preview stage (inline or lightbox).
+ */
+function useZoomStage(
+  settings: PatternSettings | null,
+  fontsReady: boolean,
+  active: boolean,
+  stageRef: RefObject<HTMLDivElement | null>,
+  canvasRef: RefObject<HTMLCanvasElement | null>,
+) {
+  const [zoom, setZoom] = useState<ZoomState>(FIT)
+  const stage = useElementSize(stageRef, active)
+  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const [dragging, setDragging] = useState(false)
+
+  const fitScale = useMemo(() => {
+    if (!settings || stage.w <= 0 || stage.h <= 0) return 1
+    const availW = Math.max(40, stage.w - 24)
+    const availH = Math.max(40, stage.h - 24)
+    return Math.min(availW / settings.width, availH / settings.height)
+  }, [settings, stage])
+
+  const scale = zoom.mode === 'fit' ? fitScale : zoom.scale
+
+  // Render the canvas (native size when reasonable so zooming stays crisp).
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !settings || !active) return
+    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
+    const native = settings.width * settings.height <= NATIVE_RENDER_MAX_PIXELS
+    if (native) {
+      renderPreview(canvas, settings, settings.width, settings.height)
+    } else {
+      renderPreview(
+        canvas,
+        settings,
+        Math.round(settings.width * Math.max(fitScale, 1) * dpr),
+        Math.round(settings.height * Math.max(fitScale, 1) * dpr),
+      )
+    }
+    canvas.style.width = Math.max(1, Math.round(settings.width * scale)) + 'px'
+    canvas.style.height = Math.max(1, Math.round(settings.height * scale)) + 'px'
+  }, [settings, scale, fitScale, fontsReady, active, canvasRef])
+
+  const zoomBy = useCallback(
+    (factor: number) => {
+      setZoom((prev) => {
+        const base = prev.mode === 'fit' ? fitScale : prev.scale
+        return { mode: 'zoom', scale: clampZoom(base * factor) }
+      })
+    },
+    [fitScale],
+  )
+  const zoomIn = useCallback(() => zoomBy(ZOOM_STEP), [zoomBy])
+  const zoomOut = useCallback(() => zoomBy(1 / ZOOM_STEP), [zoomBy])
+  const setFit = useCallback(() => setZoom(FIT), [])
+  const setActual = useCallback(() => setZoom({ mode: 'zoom', scale: 1 }), [])
+  const toggleFit = useCallback(() => {
+    setZoom((prev) => (prev.mode === 'fit' ? { mode: 'zoom', scale: 1 } : FIT))
+  }, [])
+  const reset = useCallback(() => setZoom(FIT), [])
+
+  // Wheel zoom with a non-passive listener so the page does not scroll.
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el || !active || !settings) return
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
+      setZoom((prev) => {
+        const base = prev.mode === 'fit' ? fitScale : prev.scale
+        return { mode: 'zoom', scale: clampZoom(base * factor) }
+      })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [active, settings, fitScale, stageRef])
+
+  const canPan = Boolean(
+    settings &&
+      (settings.width * scale > stage.w - 2 || settings.height * scale > stage.h - 2),
+  )
+
+  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current
+    if (!el || !canPan || event.button !== 0) return
+    drag.current = { x: event.clientX, y: event.clientY, left: el.scrollLeft, top: el.scrollTop }
+    setDragging(true)
+    el.setPointerCapture?.(event.pointerId)
+  }
+  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current
+    const d = drag.current
+    if (!el || !d) return
+    el.scrollLeft = d.left - (event.clientX - d.x)
+    el.scrollTop = d.top - (event.clientY - d.y)
+  }
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current) return
+    drag.current = null
+    setDragging(false)
+    stageRef.current?.releasePointerCapture?.(event.pointerId)
+  }
+
+  const stageHandlers = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onDoubleClick: toggleFit,
+  }
+  const stageClass = (canPan ? ' tp-zoom-pannable' : '') + (dragging ? ' tp-zoom-dragging' : '')
+  const readout = zoom.mode === 'fit' ? 'Fit' : Math.round(scale * 100) + '%'
+
+  return {
+    zoom,
+    scale,
+    readout,
+    zoomIn,
+    zoomOut,
+    setFit,
+    setActual,
+    reset,
+    stageHandlers,
+    stageClass,
+  }
+}
+
+type ZoomStage = ReturnType<typeof useZoomStage>
+
+function ZoomToolbar({ stage, children }: { stage: ZoomStage; children?: ReactNode }) {
+  return (
+    <div className="tp-zoom-toolbar" role="group" aria-label="Preview zoom">
+      <button
+        type="button"
+        className={'tp-zoom-btn' + (stage.zoom.mode === 'fit' ? ' tp-zoom-btn-active' : '')}
+        onClick={stage.setFit}
+        title="Fit the whole pattern in the preview"
+      >
+        Fit
+      </button>
+      <button
+        type="button"
+        className={'tp-zoom-btn' + (stage.zoom.mode === 'zoom' && stage.scale === 1 ? ' tp-zoom-btn-active' : '')}
+        onClick={stage.setActual}
+        title="Show at 100% (one pattern pixel per screen pixel)"
+      >
+        100%
+      </button>
+      <button
+        type="button"
+        className="tp-zoom-btn"
+        onClick={stage.zoomOut}
+        disabled={stage.zoom.mode === 'zoom' && stage.scale <= MIN_ZOOM}
+        aria-label="Zoom out"
+        title="Zoom out"
+      >
+        -
+      </button>
+      <span className="tp-zoom-readout" aria-live="polite">
+        {stage.readout}
+      </span>
+      <button
+        type="button"
+        className="tp-zoom-btn"
+        onClick={stage.zoomIn}
+        disabled={stage.zoom.mode === 'zoom' && stage.scale >= MAX_ZOOM}
+        aria-label="Zoom in"
+        title="Zoom in"
+      >
+        +
+      </button>
+      {children}
+    </div>
+  )
+}
+
+function PatternLightbox({
+  settings,
+  fontsReady,
+  onClose,
+}: {
+  settings: PatternSettings
+  fontsReady: boolean
+  onClose: () => void
+}) {
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const stage: ZoomStage = useZoomStage(settings, fontsReady, true, stageRef, canvasRef)
+  const closeRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    closeRef.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = prevOverflow
+    }
+  }, [onClose])
+
+  return createPortal(
+    <div className="tp-lightbox" role="dialog" aria-modal="true" aria-label="Test pattern preview, expanded">
+      <div className="tp-lightbox-bar">
+        <ZoomToolbar stage={stage} />
+        <span className="tp-lightbox-dims">
+          {settings.width} × {settings.height} px
+        </span>
+        <button type="button" className="tp-zoom-btn tp-lightbox-close" ref={closeRef} onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div
+        className={'tp-lightbox-stage' + stage.stageClass}
+        ref={stageRef}
+        {...stage.stageHandlers}
+      >
+        <div className="tp-zoom-center">
+          <canvas
+            ref={canvasRef}
+            className="tp-preview-canvas tp-zoom-canvas"
+            aria-label={'Test pattern preview (' + settings.width + ' by ' + settings.height + ')'}
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
 export function PatternPreview({
   screenKey,
   checked,
   checking,
   hasResolution,
 }: PatternPreviewProps) {
-  const stageRef = useRef<HTMLDivElement | null>(null)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [fontsReady, setFontsReady] = useState(false)
-  const [stageWidth, setStageWidth] = useState(720)
   const [lastValidByKey, setLastValidByKey] = useState<Record<string, PatternSettings>>({})
+  const [lightboxOpen, setLightboxOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -49,19 +326,6 @@ export function PatternPreview({
     return () => {
       cancelled = true
     }
-  }, [])
-
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.floor(entry.contentRect.width)
-        if (w > 0) setStageWidth(w)
-      }
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
   }, [])
 
   const isTooLarge = checked?.render === 'too_large'
@@ -102,26 +366,34 @@ export function PatternPreview({
     return Boolean(layout?.shrunkToFit)
   }, [activeSettings])
 
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas || !activeSettings) return
-    const maxW = Math.max(240, Math.min(stageWidth - 24, 960))
-    const maxH = 420
-    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
-    renderPreview(canvas, activeSettings, Math.round(maxW * dpr), Math.round(maxH * dpr))
-    canvas.style.width = `${Math.round(canvas.width / dpr)}px`
-    canvas.style.height = `${Math.round(canvas.height / dpr)}px`
-  }, [activeSettings, stageWidth, fontsReady])
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const stage: ZoomStage = useZoomStage(activeSettings, fontsReady, true, stageRef, canvasRef)
+
+  const closeLightbox = useCallback(() => setLightboxOpen(false), [])
 
   const tooLargeMessage =
     checked?.errors[0]?.message ??
     'This screen exceeds the 16,384 px side or 268 MP export limit and cannot be rendered.'
 
   return (
-    <div className="tp-preview-shell">
+    <div className="tp-preview-shell" key={screenKey}>
+      {activeSettings && (
+        <ZoomToolbar stage={stage}>
+          <button
+            type="button"
+            className="tp-zoom-btn tp-zoom-expand"
+            onClick={() => setLightboxOpen(true)}
+            title="Open the preview full screen"
+          >
+            Expand
+          </button>
+        </ZoomToolbar>
+      )}
       <div
-        className={`tp-preview-stage${isInvalid ? ' tp-preview-stage-invalid' : ''}`}
+        className={'tp-preview-stage' + (isInvalid ? ' tp-preview-stage-invalid' : '') + stage.stageClass}
         ref={stageRef}
+        {...(activeSettings ? stage.stageHandlers : {})}
       >
         {isTooLarge ? (
           <div className="tp-preview-overlimit" role="alert">
@@ -129,11 +401,13 @@ export function PatternPreview({
             <p>{tooLargeMessage}</p>
           </div>
         ) : activeSettings ? (
-          <canvas
-            ref={canvasRef}
-            className="tp-preview-canvas"
-            aria-label={`Test pattern preview (${activeSettings.width} by ${activeSettings.height})`}
-          />
+          <div className="tp-zoom-center">
+            <canvas
+              ref={canvasRef}
+              className="tp-preview-canvas tp-zoom-canvas"
+              aria-label={'Test pattern preview (' + activeSettings.width + ' by ' + activeSettings.height + ')'}
+            />
+          </div>
         ) : !hasResolution ? (
           <div className="tp-preview-empty">
             Set a screen resolution to preview this test pattern.
@@ -172,6 +446,10 @@ export function PatternPreview({
           <span className="tp-preview-notice tp-preview-notice-warn">{checked.warnings[0]}</span>
         )}
       </div>
+
+      {lightboxOpen && activeSettings && (
+        <PatternLightbox settings={activeSettings} fontsReady={fontsReady} onClose={closeLightbox} />
+      )}
     </div>
   )
 }

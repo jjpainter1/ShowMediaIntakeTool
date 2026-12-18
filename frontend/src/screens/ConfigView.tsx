@@ -1024,7 +1024,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
 
   return (
     <div
-      className={`config${activeTab === 'test_patterns' ? ' config-test-patterns-wide' : ''}`}
+      className={`config${activeTab === 'test_patterns' ? ' config-test-patterns-wide' : ''}${activeTab === 'screens' ? ' config-screens-wide' : ''}`}
     >
       <header className="config-header">
         <div>

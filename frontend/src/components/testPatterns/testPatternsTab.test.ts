@@ -73,14 +73,14 @@ describe('testPatternState helpers', () => {
   })
 
   it('formats screenStyleBadge including blended grid counts', () => {
-    expect(screenStyleBadge({ id: 'SCR01', screen_type: 'led' })).toBe('LED · colour')
+    expect(screenStyleBadge({ id: 'SCR01', screen_type: 'led' })).toBe('LED Color')
     expect(
       screenStyleBadge({
         id: 'SCR02',
         screen_type: 'led',
         test_pattern: { style: 'led_gray' },
       }),
-    ).toBe('LED · gray')
+    ).toBe('LED Gray')
     expect(
       screenStyleBadge({
         id: 'SCR03',
@@ -368,8 +368,8 @@ describe('PatternControlGroups SSR markup', () => {
     expect(html).toContain('aria-checked="false"')
     // Individual line pills remain disabled while preserving their checked state
     expect(html).toContain('tp-toggle-pill-disabled')
-    expect(html).toContain('Project name')
-    expect(html).toContain('Display name')
+    expect(html).toContain('Project Name')
+    expect(html).toContain('Display Name')
   })
 
   it('shows horizontal line controls including swatches and above/below layering only when enabled', () => {
@@ -451,7 +451,9 @@ describe('PatternControlGroups SSR markup', () => {
     // Inheriting show defaults: no lock toggle, no disabled controls, no reset button
     expect(screenHtml).not.toContain('Use show defaults')
     expect(screenHtml).not.toContain('Reset to defaults')
-    expect(screenHtml).not.toContain('disabled=""')
+    // Only Edge Labels is disabled here, because it is not used on LED styles.
+    expect(screenHtml.match(/disabled=""/g)).toHaveLength(1)
+    expect(screenHtml).toContain('Only used on Projection and Blended Projection styles')
     expect(screenHtml).not.toContain('tp-group-inherited')
     expect(screenHtml).toContain('Style Options: LED Gray')
 
@@ -539,7 +541,7 @@ describe('TestPatternsTab SSR markup', () => {
     expect(html).toContain('Export all')
     expect(html).toContain('--tp-accent:')
     expect(html).toContain('SCR01')
-    expect(html).toContain('LED · gray')
+    expect(html).toContain('LED Gray')
     expect(html).toContain('Blended 2×1')
     expect(html).toContain('Export SCR01 test pattern PNG')
     expect(html).toContain('Export SCR02 test pattern PNG')

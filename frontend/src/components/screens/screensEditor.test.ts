@@ -181,6 +181,7 @@ describe('screen list edits', () => {
     expect(withoutUid(created[0])).toEqual({
       id: 'SCR02',
       name: '',
+      screen_type: 'projection',
       resolution: '3840x1080',
       expected_specs: {
         framerate: 30,

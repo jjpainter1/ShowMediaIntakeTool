@@ -95,7 +95,7 @@ class ScreenConfig:
     resolution: str | None  # None when not specified
     expected_specs: ScreenExpectedSpecs | None = None
     # Optional test-pattern fields. Defaults apply when the key is missing.
-    screen_type: str = "display"
+    screen_type: str = "projection"
     panel_resolution: str = "192x192"
     blend: dict | None = None
     test_pattern: dict | None = None

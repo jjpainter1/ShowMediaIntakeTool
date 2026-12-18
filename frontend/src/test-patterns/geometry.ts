@@ -17,7 +17,21 @@ export function blendCanvas(blend: BlendConfig): { width: number; height: number
   return { width, height };
 }
 
-export function blendZones(blend: BlendConfig): BlendZones {
+/** Offset of the blend raster on the screen. Negative when the raster is larger (overscan, centered). */
+export function blendOffsets(
+  blend: BlendConfig,
+  screenW?: number,
+  screenH?: number,
+): { x: number; y: number } {
+  const size = blendCanvas(blend);
+  return {
+    x: screenW !== undefined && size.width > screenW ? -Math.floor((size.width - screenW) / 2) : 0,
+    y: screenH !== undefined && size.height > screenH ? -Math.floor((size.height - screenH) / 2) : 0,
+  };
+}
+
+export function blendZones(blend: BlendConfig, screenW?: number, screenH?: number): BlendZones {
+  const offset = blendOffsets(blend, screenW, screenH);
   const stepX = blend.displayW - blend.overlapX;
   const stepY = blend.displayH - blend.overlapY;
   const canvasHeight = blendCanvas(blend).height;
@@ -26,8 +40,8 @@ export function blendZones(blend: BlendConfig): BlendZones {
   for (let c = 1; c < blend.cols; c++) {
     if (blend.overlapX > 0) {
       vertical.push({
-        x: c * stepX,
-        y: 0,
+        x: offset.x + c * stepX,
+        y: offset.y,
         width: blend.overlapX,
         height: canvasHeight
       });
@@ -38,8 +52,8 @@ export function blendZones(blend: BlendConfig): BlendZones {
   for (let r = 1; r < blend.rows; r++) {
     if (blend.overlapY > 0) {
       horizontal.push({
-        x: 0,
-        y: r * stepY,
+        x: offset.x,
+        y: offset.y + r * stepY,
         width: blendCanvas(blend).width,
         height: blend.overlapY
       });
@@ -52,8 +66,8 @@ export function blendZones(blend: BlendConfig): BlendZones {
     for (let c = 0; c < blend.cols; c++) {
       projectors.push({
         label: `P${idx + 1}`,
-        x: c * stepX,
-        y: r * stepY,
+        x: offset.x + c * stepX,
+        y: offset.y + r * stepY,
         width: blend.displayW,
         height: blend.displayH
       });
@@ -123,7 +137,7 @@ export function derive(settings: PatternSettings): Derived {
     blend = {
       canvasW: canvasSize.width,
       canvasH: canvasSize.height,
-      zones: blendZones(settings.blend)
+      zones: blendZones(settings.blend, settings.width, settings.height)
     };
   }
 

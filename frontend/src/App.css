@@ -4041,3 +4041,212 @@ code {
     grid-column: 2;
   }
 }
+
+/* --- Test Patterns round 2 fixes (Dec 18) --- */
+
+/* Two independent columns: left = style controls + preview, right = settings stack. */
+.tp-pane-left,
+.tp-pane-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tp-screen-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tp-screen-pane .tp-top-controls {
+  margin-bottom: 0;
+}
+
+.tp-pane-right > .tp-control-groups {
+  gap: 12px;
+}
+
+@media (min-width: 1500px) {
+  .tp-screen-pane {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(380px, 1fr);
+    column-gap: 1.25rem;
+    row-gap: 12px;
+    align-items: start;
+  }
+
+  .tp-screen-pane > .tp-pane-left,
+  .tp-screen-pane > .tp-pane-right,
+  .tp-screen-pane > .tp-top-controls,
+  .tp-screen-pane > .tp-preview-shell,
+  .tp-screen-pane > .tp-blend-group,
+  .tp-screen-pane > .tp-group {
+    grid-column: auto;
+  }
+}
+
+/* Active vs inactive states. The dark-theme button base sets background,
+   colour and border, so these rules need higher specificity to win. */
+.test-patterns-tab .tp-seg-btn {
+  background-color: #1b1f24;
+  color: #8b949e;
+}
+
+.test-patterns-tab .tp-seg-btn:hover:not(.tp-seg-btn-active) {
+  color: var(--tp-text);
+  background-color: #232a31;
+}
+
+.test-patterns-tab .tp-seg-btn-active,
+.test-patterns-tab .tp-seg-btn[aria-pressed="true"] {
+  background-color: #2f81f7;
+  border-color: #58a6ff;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px #58a6ff;
+}
+
+.test-patterns-tab .tp-toggle-pill {
+  background-color: #1b1f24;
+  color: #8b949e;
+  border: 1px solid #30363d;
+}
+
+.test-patterns-tab .tp-toggle-pill:hover:not(.tp-toggle-pill-active):not(:disabled) {
+  color: var(--tp-text);
+  border-color: #58a6ff;
+}
+
+.test-patterns-tab .tp-toggle-pill-active,
+.test-patterns-tab .tp-toggle-pill[aria-checked="true"],
+.test-patterns-tab .tp-toggle-pill[aria-pressed="true"] {
+  background-color: #2f81f7;
+  border-color: #58a6ff;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.test-patterns-tab .tp-toggle-pill:disabled,
+.test-patterns-tab .tp-toggle-pill-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.test-patterns-tab .tp-segmented-btn {
+  background-color: #1b1f24;
+  color: #8b949e;
+}
+
+.test-patterns-tab .tp-segmented-btn-active,
+.test-patterns-tab .tp-segmented-btn[aria-pressed="true"] {
+  background-color: #2f81f7;
+  border-color: #58a6ff;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* Range sliders: visible track on dark backgrounds. */
+.test-patterns-tab input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.test-patterns-tab input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #4b5563;
+  border: 1px solid #6b7280;
+}
+
+.test-patterns-tab input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background-color: #4b5563;
+  border: 1px solid #6b7280;
+}
+
+.test-patterns-tab input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background-color: #58a6ff;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+}
+
+.test-patterns-tab input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: #58a6ff;
+  border: 2px solid #ffffff;
+  cursor: pointer;
+}
+
+.test-patterns-tab input[type="range"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Invalid preview overlay */
+.tp-preview-stage-invalid {
+  border: 2px solid #f85149;
+}
+
+.tp-preview-stage-invalid .tp-preview-canvas {
+  opacity: 0.35;
+  filter: grayscale(0.6);
+}
+
+.tp-preview-invalid-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background-color: rgba(10, 10, 10, 0.55);
+  border-radius: 3px;
+}
+
+.tp-preview-invalid-badge {
+  max-width: 90%;
+  padding: 0.7rem 1rem;
+  border-radius: 6px;
+  border: 1px solid #f85149;
+  background-color: rgba(60, 16, 16, 0.92);
+  color: #ffd7d5;
+  text-align: center;
+  font-size: 0.85rem;
+}
+
+.tp-preview-invalid-badge strong {
+  display: block;
+  color: #ff7b72;
+  margin-bottom: 0.3rem;
+  font-size: 0.95rem;
+}
+
+.tp-preview-invalid-badge p {
+  margin: 0.15rem 0;
+}
+
+.tp-preview-invalid-sub {
+  color: #c9d1d9;
+  font-size: 0.75rem;
+}
+
+.tp-blend-note {
+  margin-top: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 4px;
+  background-color: rgba(88, 166, 255, 0.1);
+  color: #79c0ff;
+  font-size: 0.8rem;
+}

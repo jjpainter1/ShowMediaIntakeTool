@@ -1,4 +1,5 @@
 import type { PatternHorizontalLineSettings, PatternInfoSettings, PatternLayerSettings, PatternLedGraySettings, PatternStyle } from '../../lib/api'
+import { DraftNumberInput } from './DraftNumberInput'
 import { HORIZONTAL_LINE_SWATCHES, type OverrideGroupKey } from './testPatternState'
 
 type PatternControlGroupsProps = {
@@ -184,7 +185,7 @@ export const PatternControlGroups = ({
       {/* Info block */}
       <section className="tp-group">
         <GroupHeader
-          title="Info block"
+          title="Info Block"
           overrideGroupKey="info"
           mode={mode}
           usingDefaults={getInherited('info')}
@@ -282,7 +283,7 @@ export const PatternControlGroups = ({
       {/* Horizontal line */}
       <section className="tp-group">
         <GroupHeader
-          title="Horizontal line"
+          title="Horizontal Line"
           overrideGroupKey="horizontal_line"
           mode={mode}
           usingDefaults={getInherited('horizontal_line')}
@@ -346,19 +347,14 @@ export const PatternControlGroups = ({
               {/* Thickness */}
               <div className="tp-hline-thickness">
                 <label htmlFor="hline-thickness-number">Thickness (px)</label>
-                <input
-                  id="hline-thickness-number"
-                  type="number"
-                  min={1}
-                  max={4096}
-                  step={1}
-                  value={horizontalLine.thickness_px}
-                  onChange={(e) =>
-                    onChangeHorizontalLine({
-                      thickness_px: Number(e.target.value),
-                    })
-                  }
-                />
+                <DraftNumberInput
+                    id="hline-thickness-number"
+                    minValue={1}
+                    value={horizontalLine.thickness_px}
+                    onCommit={(rawValue) => onChangeHorizontalLine({
+                      thickness_px: Number(rawValue),
+                    })}
+                  />
                 <input
                   id="hline-thickness-slider"
                   type="range"
@@ -391,19 +387,14 @@ export const PatternControlGroups = ({
                     })
                   }
                 />
-                <input
-                  id="hline-ypos-number"
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={0.5}
-                  value={horizontalLine.y_percent}
-                  onChange={(e) =>
-                    onChangeHorizontalLine({
-                      y_percent: Number(e.target.value),
-                    })
-                  }
-                />
+                <DraftNumberInput
+                    id="hline-ypos-number"
+                    minValue={0} step={0.5}
+                    value={horizontalLine.y_percent}
+                    onCommit={(rawValue) => onChangeHorizontalLine({
+                      y_percent: Number(rawValue),
+                    })}
+                  />
                 <FieldError message={fieldErrors?.['horizontal_line.y_percent']} />
               </div>
 
@@ -449,7 +440,7 @@ export const PatternControlGroups = ({
         style === 'projection_blend') && (
         <section className="tp-group">
           <GroupHeader
-            title={mode === 'defaults' ? 'Projection options' : 'Style options — Projection'}
+            title={mode === 'defaults' ? 'Projection Options' : 'Style Options: Projection'}
             overrideGroupKey="projection"
             mode={mode}
             usingDefaults={getInherited('projection')}
@@ -459,16 +450,12 @@ export const PatternControlGroups = ({
             className="tp-group-body"
           >
             <label htmlFor="projection-square-size">Square size (px)</label>
-            <input
-              id="projection-square-size"
-              type="number"
-              min={1}
-              step={1}
-              value={projection.square_px}
-              onChange={(e) =>
-                onChangeProjection({ square_px: Number(e.target.value) })
-              }
-            />
+            <DraftNumberInput
+                id="projection-square-size"
+                minValue={1}
+                value={projection.square_px}
+                onCommit={(rawValue) => onChangeProjection({ square_px: Number(rawValue) })}
+              />
             <FieldError message={fieldErrors?.['projection.square_px']} />
           </div>
         </section>
@@ -477,7 +464,7 @@ export const PatternControlGroups = ({
       {(mode === 'defaults' || style === 'led_gray') && (
         <section className="tp-group">
           <GroupHeader
-            title={mode === 'defaults' ? 'LED gray options' : 'Style options — LED gray'}
+            title={mode === 'defaults' ? 'LED Gray Options' : 'Style Options: LED Gray'}
             overrideGroupKey="led_gray"
             mode={mode}
             usingDefaults={getInherited('led_gray')}
@@ -508,32 +495,24 @@ export const PatternControlGroups = ({
             {/* Grid line */}
             <div className="tp-led-grid-line">
               <label htmlFor="led-grid-line">Grid line (px)</label>
-              <input
-                id="led-grid-line"
-                type="number"
-                min={1}
-                step={1}
-                value={ledGray.grid_line_px}
-                onChange={(e) =>
-                  onChangeLedGray({ grid_line_px: Number(e.target.value) })
-                }
-              />
+              <DraftNumberInput
+                  id="led-grid-line"
+                  minValue={1}
+                  value={ledGray.grid_line_px}
+                  onCommit={(rawValue) => onChangeLedGray({ grid_line_px: Number(rawValue) })}
+                />
               <FieldError message={fieldErrors?.['led_gray.grid_line_px']} />
             </div>
 
             {/* Crosshair */}
             <div className="tp-led-crosshair">
               <label htmlFor="led-crosshair">Crosshair (px)</label>
-              <input
-                id="led-crosshair"
-                type="number"
-                min={1}
-                step={1}
-                value={ledGray.crosshair_px}
-                onChange={(e) =>
-                  onChangeLedGray({ crosshair_px: Number(e.target.value) })
-                }
-              />
+              <DraftNumberInput
+                  id="led-crosshair"
+                  minValue={1}
+                  value={ledGray.crosshair_px}
+                  onCommit={(rawValue) => onChangeLedGray({ crosshair_px: Number(rawValue) })}
+                />
               <FieldError message={fieldErrors?.['led_gray.crosshair_px']} />
             </div>
 

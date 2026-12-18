@@ -38,7 +38,7 @@ export function PreviewList({ preview }: { preview: ScreenRangePreview }) {
           <span className="screen-preview-id">{row.id}</span>
           <span>
             {row.skipped
-              ? row.reason || 'Already in this show — skipped'
+              ? row.reason || 'Already in this show, skipped'
               : preview.resolution
                 ? `${preview.resolution}${preview.aspect ? ` · ${preview.aspect.label}` : ''}`
                 : 'Resolution not set'}

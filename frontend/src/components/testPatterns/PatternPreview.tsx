@@ -87,6 +87,9 @@ export function PatternPreview({
     return () => window.cancelAnimationFrame(frame)
   }, [screenKey, validSettings])
 
+  const errorMessages = checked?.errors.map((e) => e.message) ?? []
+  const isInvalid = !isTooLarge && errorMessages.length > 0
+
   const fallbackSettings = lastValidByKey[screenKey] ?? null
   const activeSettings = isTooLarge ? null : (validSettings ?? fallbackSettings)
   const showingLastValid =
@@ -116,7 +119,10 @@ export function PatternPreview({
 
   return (
     <div className="tp-preview-shell">
-      <div className="tp-preview-stage" ref={stageRef}>
+      <div
+        className={`tp-preview-stage${isInvalid ? ' tp-preview-stage-invalid' : ''}`}
+        ref={stageRef}
+      >
         {isTooLarge ? (
           <div className="tp-preview-overlimit" role="alert">
             <strong>Canvas exceeds export limit</strong>
@@ -137,6 +143,17 @@ export function PatternPreview({
             {checking ? 'Updating preview…' : 'Fix the highlighted setting to preview this test pattern.'}
           </div>
         )}
+        {isInvalid && (
+          <div className="tp-preview-invalid-overlay" role="alert">
+            <div className="tp-preview-invalid-badge">
+              <strong>Preview not valid</strong>
+              {errorMessages.map((m) => (
+                <p key={m}>{m}</p>
+              ))}
+              {activeSettings && <p className="tp-preview-invalid-sub">Showing the last valid preview underneath.</p>}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="tp-preview-meta">
@@ -146,7 +163,7 @@ export function PatternPreview({
           </span>
         )}
         {showingLastValid && (
-          <span className="tp-preview-badge tp-preview-badge-warn">Showing last valid preview</span>
+          <span className="tp-preview-badge tp-preview-badge-warn">Not valid: showing last valid preview</span>
         )}
         {infoShrunk && (
           <span className="tp-preview-notice">Info block shrunk to fit</span>

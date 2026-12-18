@@ -85,14 +85,14 @@
       }
     },
     {
-      "name": "Blend layout whose canvas does not match the screen resolution",
+      "name": "Blend layout whose canvas cannot cover the screen",
       "show_name": "DemoShowTemplate",
       "screen": {
-        "id": "SCR03", "name": "Center Blend", "resolution": "3600x1080",
+        "id": "SCR03", "name": "Center Blend", "resolution": "3840x1080",
         "blend": {"displays": {"cols": 2, "rows": 1}, "display_resolution": "1920x1080", "overlap": {"x": 200, "y": 0}}
       },
       "expect": {
-        "errors": ["The blend layout makes a 3640x1080 canvas, but SCR03 is set to 3600x1080."]
+        "errors": ["The blend layout makes a 3640x1080 canvas, which can't cover SCR03 at 3840x1080. Add projectors or reduce the overlap."]
       }
     },
     {

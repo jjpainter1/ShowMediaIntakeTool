@@ -66,7 +66,7 @@ export const FILENAME_TOKEN_META: Record<
   },
   initials: {
     label: 'Artist initials',
-    hint: '2–3 letters per file — not validated against config',
+    hint: '2–3 letters per file, not validated against config',
     optional: true,
   },
   screen: {

@@ -399,7 +399,7 @@ export function ScreensEditor({
           Define output screens. Ids must be unique, like SCR01.
           {perScreen
             ? ' Set framerate, color space, and color range on each screen.'
-            : ' Video specs are shared — configure them on the Expected Specs tab.'}
+            : ' Video specs are shared. Configure them on the Expected Specs tab.'}
           {' '}
           Drag a handle to reorder, use Up and Down, or Sort by Screen ID. Save the configuration when the list is right.
         </p>

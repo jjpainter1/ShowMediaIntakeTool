@@ -85,7 +85,7 @@ function fileNameOf(path: string): string {
 
 function MediaBadgeRow({ badges }: { badges: MediaBadge[] }) {
   if (badges.length === 0) {
-    return <>—</>
+    return <>-</>
   }
   return (
     <span className="media-badges">
@@ -329,7 +329,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
               setCopyLog((prev) => [
                 ...prev,
                 {
-                  text: `${progress.filename} — ${progress.message ?? 'Still being written.'}`,
+                  text: `${progress.filename}: ${progress.message ?? 'Still being written.'}`,
                   tone: 'default',
                 },
               ])
@@ -362,7 +362,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
                 ? 'done'
                 : 'FAILED'
           const verb = progress.status === 'failed' ? 'Failed' : 'Copied'
-          const line = `${verb} ${progress.current} of ${total}: ${progress.filename} — ${detail}`
+          const line = `${verb} ${progress.current} of ${total}: ${progress.filename}: ${detail}`
           setCopyLog((lines) => [
             ...lines,
             {
@@ -596,7 +596,7 @@ export function IntakeView({ show, onBusyChange, onComplete }: IntakeViewProps) 
             <ul className="intake-conflict-list">
               {scanResult.stale_folders.map((sf) => (
                 <li key={sf.name}>
-                  <code>{sf.name}</code> — {sf.file_count} file{sf.file_count === 1 ? '' : 's'} not
+                  <code>{sf.name}</code>: {sf.file_count} file{sf.file_count === 1 ? '' : 's'} not
                   listed in config
                 </li>
               ))}
@@ -890,7 +890,7 @@ function CopyLogPanel({
     fileBytesCopied === 0
   const progressLabel =
     jobBytesTotal > 0
-      ? `${percent}% complete — ${formatFileSize(jobBytesCopied)} of ${formatFileSize(jobBytesTotal)}`
+      ? `${percent}% complete: ${formatFileSize(jobBytesCopied)} of ${formatFileSize(jobBytesTotal)}`
       : total > 0
         ? `${percent}% complete (${current} of ${total} files)`
         : `${percent}% complete`

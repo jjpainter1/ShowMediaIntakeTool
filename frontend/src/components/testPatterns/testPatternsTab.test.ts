@@ -24,6 +24,7 @@ import {
   setScreenStyle,
   setScreenType,
   blendFitWarnings,
+  blendOverscanNote,
   updateScreenBlend,
   updateScreenGroupOverride,
   updateShowDefaultGroup,
@@ -296,10 +297,16 @@ describe('buildConfigPayload test-pattern preservation', () => {
     )
     expect(direct.blend?.overlap?.x).toBe(240)
 
-    // Manual overlap edit is kept and reported as a mismatch
+    // Manual overlap edit is kept. A larger blend raster (overscan) is valid, with an info note.
     const manual = updateScreenBlend(fiveWide, { overlap: { x: 200, y: 0 } })
     expect(manual.blend?.overlap?.x).toBe(200)
-    expect(blendFitWarnings(manual).join(' ')).toContain('8800')
+    expect(manual.resolution).toBe('8640x1080')
+    expect(computeBlendCanvasResolution(manual.blend)?.text).toBe('8800x1080')
+    expect(blendFitWarnings(manual)).toEqual([])
+    expect(blendOverscanNote(manual)).toBe(
+      'Blend raster is 8800 x 1080, centered on 8640 x 1080 (80 px overscan per side)',
+    )
+    expect(blendOverscanNote(fiveWide)).toBeNull()
 
     // Projectors too small to cover the canvas
     const tooSmall = updateScreenBlend(fiveWide, { displays: { cols: 4, rows: 1 } })
@@ -446,7 +453,7 @@ describe('PatternControlGroups SSR markup', () => {
     expect(screenHtml).not.toContain('Reset to defaults')
     expect(screenHtml).not.toContain('disabled=""')
     expect(screenHtml).not.toContain('tp-group-inherited')
-    expect(screenHtml).toContain('LED gray')
+    expect(screenHtml).toContain('Style Options: LED Gray')
 
     const overriddenHtml = renderToStaticMarkup(
       createElement(PatternControlGroups, {
@@ -484,8 +491,8 @@ describe('PatternControlGroups SSR markup', () => {
       }),
     )
     expect(defaultsHtml).not.toContain('Use show defaults')
-    expect(defaultsHtml).toContain('Projection options')
-    expect(defaultsHtml).toContain('LED gray options')
+    expect(defaultsHtml).toContain('Projection Options')
+    expect(defaultsHtml).toContain('LED Gray Options')
   })
 })
 
@@ -565,9 +572,13 @@ describe('TestPatternsTab SSR markup', () => {
       }),
     )
 
-    expect(html).toContain('Blend layout')
+    expect(html).toContain('Blend Layout')
     expect(html).toContain('3640 × 1080 px')
-    expect(html).toContain('Set resolution from blend layout')
+    // 3640 wide raster on a 1920 screen is overscan: valid, centered, info note, no resize button
+    expect(html).toContain('Blend raster is 3640 x 1080, centered on 1920 x 1080 (860 px overscan per side)')
+    expect(html).not.toContain('Set resolution from blend layout')
+    expect(html).toContain('tp-pane-right')
+    expect(html).toContain('Screen Type')
   })
 
   it('renders empty state when there are no screens', () => {

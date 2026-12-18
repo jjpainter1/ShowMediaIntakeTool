@@ -408,19 +408,56 @@ def blend_canvas(layout: dict) -> tuple[int, int]:
     return width, height
 
 
-def blend_zones(layout: dict) -> dict:
-    """Overlap bands and projector rectangles for a parsed blend layout."""
+def blend_offsets(layout: dict, screen_w: int | None, screen_h: int | None) -> tuple[int, int]:
+    """Offset of the blend raster on the screen canvas.
+
+    When the blend raster is larger than the screen (overscan), the raster is
+    centered on the screen, so the offset is negative. Otherwise it is 0.
+    """
+    bw, bh = blend_canvas(layout)
+    ox = -((bw - screen_w) // 2) if screen_w is not None and bw > screen_w else 0
+    oy = -((bh - screen_h) // 2) if screen_h is not None and bh > screen_h else 0
+    return ox, oy
+
+
+def blend_overscan_note(layout: dict, screen_w: int, screen_h: int, label: str) -> str | None:
+    """Informational note when the blend raster is larger than the screen."""
+    bw, bh = blend_canvas(layout)
+    if bw < screen_w or bh < screen_h or (bw == screen_w and bh == screen_h):
+        return None
+    parts = []
+    if bw > screen_w:
+        left = (bw - screen_w) // 2
+        right = bw - screen_w - left
+        parts.append(f"{left} px overscan per side" if left == right else f"{left} px overscan left, {right} px right")
+    if bh > screen_h:
+        top = (bh - screen_h) // 2
+        bottom = bh - screen_h - top
+        parts.append(f"{top} px overscan top and bottom" if top == bottom else f"{top} px overscan top, {bottom} px bottom")
+    return (
+        f"Blend raster is {bw} x {bh}, centered on {screen_w} x {screen_h} "
+        f"({'; '.join(parts)})."
+    )
+
+
+def blend_zones(layout: dict, screen_w: int | None = None, screen_h: int | None = None) -> dict:
+    """Overlap bands and projector rectangles for a parsed blend layout.
+
+    Coordinates are in screen pixels. When the blend raster is larger than the
+    screen, the layout is centered, so outer projectors can start at negative x/y.
+    """
     cols, rows = layout["cols"], layout["rows"]
     dw, dh = layout["display_w"], layout["display_h"]
     ox, oy = layout["overlap_x"], layout["overlap_y"]
     width, height = blend_canvas(layout)
+    off_x, off_y = blend_offsets(layout, screen_w, screen_h)
     step_x, step_y = dw - ox, dh - oy
     vertical = [
-        {"x": c * step_x, "width": ox, "y": 0, "height": height}
+        {"x": off_x + c * step_x, "width": ox, "y": off_y, "height": height}
         for c in range(1, cols) if ox > 0
     ]
     horizontal = [
-        {"y": r * step_y, "height": oy, "x": 0, "width": width}
+        {"y": off_y + r * step_y, "height": oy, "x": off_x, "width": width}
         for r in range(1, rows) if oy > 0
     ]
     projectors = []
@@ -428,7 +465,7 @@ def blend_zones(layout: dict) -> dict:
         for c in range(cols):
             projectors.append({
                 "label": f"P{len(projectors) + 1}",
-                "x": c * step_x, "y": r * step_y, "width": dw, "height": dh,
+                "x": off_x + c * step_x, "y": off_y + r * step_y, "width": dw, "height": dh,
             })
     return {"vertical": vertical, "horizontal": horizontal, "projectors": projectors}
 
@@ -619,11 +656,16 @@ def resolve_screen(
         canvas = {"width": width, "height": height}
         if layout is not None and style == "projection_blend":
             bw, bh = blend_canvas(layout)
-            if (bw, bh) != (width, height):
+            if bw < width or bh < height:
                 errors.append((
                     "blend",
-                    f"The blend layout makes a {bw}x{bh} canvas, but {label} is set to {width}x{height}.",
+                    f"The blend layout makes a {bw}x{bh} canvas, which can't cover {label} at {width}x{height}. "
+                    "Add projectors or reduce the overlap.",
                 ))
+            else:
+                note = blend_overscan_note(layout, width, height, label)
+                if note:
+                    warnings.append(note)
 
         if style in LED_STYLES:
             pw, ph = read.panel
@@ -653,7 +695,7 @@ def resolve_screen(
                 "displays": {"cols": layout["cols"], "rows": layout["rows"]},
                 "display_resolution": f"{layout['display_w']}x{layout['display_h']}",
                 "overlap": {"x": layout["overlap_x"], "y": layout["overlap_y"]},
-                "zones": blend_zones(layout),
+                "zones": blend_zones(layout, width, height),
             }
 
         derived["ratio"] = round(width / height, 2)

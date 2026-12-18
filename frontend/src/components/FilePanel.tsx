@@ -20,7 +20,7 @@ type FilePanelProps = {
 function resolutionLabel(file: ScreenFileDetail): string {
   const { width, height } = file.specs
   if (!width || !height) {
-    return '—'
+    return '-'
   }
   return `${width}×${height}`
 }
@@ -32,7 +32,7 @@ function fpsLabel(file: ScreenFileDetail): string {
   }
   const fps = file.specs.framerate
   if (fps == null) {
-    return '—'
+    return '-'
   }
   return fps.toFixed(3)
 }
@@ -136,7 +136,7 @@ export function FilePanel({ showPath, screen, inline = false }: FilePanelProps) 
         <header className="file-panel-header">
           <span className="screen-id">{screen.screen_id}</span>
           <strong>{screen.screen_name}</strong>
-          <span className="screen-resolution">{screen.resolution ?? '—'}</span>
+          <span className="screen-resolution">{screen.resolution ?? '-'}</span>
           <span className="file-panel-count">
             {loading ? screen.file_count : files.length} files
           </span>
@@ -198,7 +198,7 @@ export function FilePanel({ showPath, screen, inline = false }: FilePanelProps) 
                     {resolutionLabel(file)}
                   </td>
                   <td className={`intake-spec-${file.spec_status.codec}`}>
-                    {file.specs.codec ?? '—'}
+                    {file.specs.codec ?? '-'}
                   </td>
                   <td className={`intake-spec-${file.spec_status.fps}`}>{fpsLabel(file)}</td>
                   <td className="file-location-cell">

@@ -300,6 +300,26 @@ export function ScreenCard({
             )}
             {resolutionError && <span className="config-field-error">{resolutionError}</span>}
           </label>
+          <label className="field">
+            <span>Type</span>
+            <select
+              aria-label={`Screen type for ${label}`}
+              data-screen-field="screen_type"
+              value={screen.screen_type ?? 'display'}
+              onChange={(event) => {
+                const next = event.target.value as 'led' | 'projection' | 'display'
+                onPatch(
+                  next === 'led' && !screen.panel_resolution
+                    ? { screen_type: next, panel_resolution: '192x192' }
+                    : { screen_type: next },
+                )
+              }}
+            >
+              <option value="led">LED</option>
+              <option value="projection">Projection</option>
+              <option value="display">Display</option>
+            </select>
+          </label>
           {perScreen && (
             <>
               <CompactChoice

@@ -271,7 +271,8 @@ Folder to open after export: the existing "Open folder" behaviour with the `fold
 | Not a whole number of panels | Warning only: `2690 isn't a multiple of 192. The last column is 2 px wide.` The partial panel is drawn cut off. |
 | Style needs a type (blend needs `blend`) | `Blended projection needs a blend layout for SCR03.` |
 | Blend layout invalid (cols/rows outside 1 to 16, total displays > 64, overlap < 0 or ≥ display size) | `Overlap has to be smaller than the display (1920 px).` |
-| Resolution ≠ blend canvas | `The blend layout makes a 3640x1080 canvas, but SCR03 is set to 3600x1080.` |
+| Blend canvas smaller than the screen resolution | `The blend layout makes a 3640x1080 canvas, which can't cover SCR03 at 3840x1080. Add projectors or reduce the overlap.` |
+| Blend canvas larger than the screen resolution (overscan) | Allowed. Warning only: `Blend raster is 8800 x 1080, centered on 8640 x 1080 (80 px overscan per side).` The projector layout is centered on the screen. |
 | Square size outside 40 to 480 px | `Square size has to be from 40 to 480 px.` |
 | Info size outside 50 to 200 % | `Info block size has to be from 50 to 200 %.` |
 | Colour not `#RRGGBB` | `Colour '#12' isn't valid. Use six digits like #D62828.` |

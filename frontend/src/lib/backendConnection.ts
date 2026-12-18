@@ -1,5 +1,5 @@
 /**
- * Launch and reconnect timing. No React and no fetch — the caller injects probe, sleep, and now.
+ * Launch and reconnect timing. No React and no fetch; the caller injects probe, sleep, and now.
  */
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'failed'

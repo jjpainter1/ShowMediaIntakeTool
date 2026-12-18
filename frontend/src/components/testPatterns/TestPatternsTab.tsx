@@ -4,12 +4,14 @@ import { screenRowKey } from '../screens/screenList'
 import { screenAccent } from '../screens/screenMotion'
 import { useTestPatternExport } from '../screens/useTestPatternExport'
 import { ExportTestPatternsFeedback } from '../screens/ExportTestPatternsControl'
+import { DraftNumberInput } from './DraftNumberInput'
 import { PatternPreview } from './PatternPreview'
 import { PatternControlGroups } from './PatternControlGroups'
 import { useTestPatternCheck } from './useTestPatternCheck'
 import {
   applyBlendResolutionToScreen,
   blendFitWarnings,
+  blendOverscanNote,
   computeBlendCanvasResolution,
   DEFAULT_BLEND_LAYOUT,
   effectiveScreenStyle,
@@ -133,6 +135,7 @@ export function TestPatternsTab({
   const blendDisplayDims = parseWxH(blendLayout.display_resolution) ?? { w: 1920, h: 1080 }
   const derivedBlendCanvas = computeBlendCanvasResolution(blendLayout)
   const blendWarnings = selectedScreen ? blendFitWarnings(selectedScreen) : []
+  const blendNote = selectedScreen ? blendOverscanNote(selectedScreen) : null
   const blendMatchesResolution = Boolean(
     derivedBlendCanvas &&
       selectedScreen?.resolution?.trim().toLowerCase() === derivedBlendCanvas.text.toLowerCase(),
@@ -305,6 +308,7 @@ export function TestPatternsTab({
             </div>
           ) : selectedScreen ? (
             <div className="tp-screen-pane">
+              <div className="tp-pane-left">
               <div className="tp-top-controls">
                 <div className="tp-field-block">
                   <span className="tp-field-label">Style</span>
@@ -327,7 +331,7 @@ export function TestPatternsTab({
 
                 <div className="tp-type-panel-row">
                   <div className="tp-field-block">
-                    <span className="tp-field-label">Screen type</span>
+                    <span className="tp-field-label">Screen Type</span>
                     <span
                       className="tp-type-badge"
                       title="Screen type is set on the Screens tab"
@@ -341,39 +345,37 @@ export function TestPatternsTab({
                     <div className="tp-field-block">
                       <span className="tp-field-label">{panelSizeLabel}</span>
                       <div className="tp-panel-size-inputs">
-                        <input
-                          type="number"
-                          min={1}
-                          step={1}
+                        <DraftNumberInput
+                            key={`${activeScreenKey}-num-1`}
                           aria-label={panelIsLed ? 'Panel width in pixels' : 'Grid tile width in pixels'}
-                          value={panelDims.w}
-                          onChange={(e) => {
-                            const w = Number(e.target.value)
+                            minValue={1}
+                            value={panelDims.w}
+                            onCommit={(rawValue) => {
+                            const w = Math.round(Number(rawValue))
                             if (Number.isFinite(w) && w > 0) {
                               updateSelectedScreen((s) => ({
                                 ...s,
                                 panel_resolution: formatWxH(w, panelDims.h),
                               }))
                             }
-                          }}
-                        />
+                            }}
+                          />
                         <span className="tp-times" aria-hidden="true">×</span>
-                        <input
-                          type="number"
-                          min={1}
-                          step={1}
+                        <DraftNumberInput
+                            key={`${activeScreenKey}-num-2`}
                           aria-label={panelIsLed ? 'Panel height in pixels' : 'Grid tile height in pixels'}
-                          value={panelDims.h}
-                          onChange={(e) => {
-                            const h = Number(e.target.value)
+                            minValue={1}
+                            value={panelDims.h}
+                            onCommit={(rawValue) => {
+                            const h = Math.round(Number(rawValue))
                             if (Number.isFinite(h) && h > 0) {
                               updateSelectedScreen((s) => ({
                                 ...s,
                                 panel_resolution: formatWxH(panelDims.w, h),
                               }))
                             }
-                          }}
-                        />
+                            }}
+                          />
                         {derivedPanels?.cols && derivedPanels?.rows && (
                           <span className="tp-derived-readout">
                             {derivedPanels.cols} × {derivedPanels.rows} {panelCountNoun}
@@ -397,10 +399,13 @@ export function TestPatternsTab({
                 hasResolution={Boolean(selectedScreen.resolution?.trim())}
               />
 
+              </div>
+
+              <div className="tp-pane-right">
               {activeStyle === 'projection_blend' && (
                 <section className="tp-group tp-blend-group">
                   <div className="tp-group-header">
-                    <h3>Blend layout</h3>
+                    <h3>Blend Layout</h3>
                     {derivedBlendCanvas && (
                       <span className="tp-derived-readout">
                         Canvas: {derivedBlendCanvas.width} × {derivedBlendCanvas.height} px
@@ -409,96 +414,95 @@ export function TestPatternsTab({
                   </div>
                   <div className="tp-blend-grid">
                     <label className="tp-num-field">
-                      <span>Cols</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={blendLayout.displays.cols}
-                        onChange={(e) => {
-                          const cols = Math.max(1, Math.round(Number(e.target.value) || 1))
+                      <span>Projectors</span>
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-3`}
+                          minValue={1}
+                          value={blendLayout.displays.cols}
+                          onCommit={(rawValue) => {
+                          const cols = Math.round(Number(rawValue))
                           updateBlend({
                             displays: { ...blendLayout.displays, cols },
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                     <label className="tp-num-field">
                       <span>Rows</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={blendLayout.displays.rows}
-                        onChange={(e) => {
-                          const rows = Math.max(1, Math.round(Number(e.target.value) || 1))
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-4`}
+                          minValue={1}
+                          value={blendLayout.displays.rows}
+                          onCommit={(rawValue) => {
+                          const rows = Math.round(Number(rawValue))
                           updateBlend({
                             displays: { ...blendLayout.displays, rows },
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                     <label className="tp-num-field">
                       <span>Display W (px)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={blendDisplayDims.w}
-                        onChange={(e) => {
-                          const w = Math.max(1, Math.round(Number(e.target.value) || 1))
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-5`}
+                          minValue={1}
+                          value={blendDisplayDims.w}
+                          onCommit={(rawValue) => {
+                          const w = Math.round(Number(rawValue))
                           updateBlend({
                             display_resolution: formatWxH(w, blendDisplayDims.h),
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                     <label className="tp-num-field">
                       <span>Display H (px)</span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={1}
-                        value={blendDisplayDims.h}
-                        onChange={(e) => {
-                          const h = Math.max(1, Math.round(Number(e.target.value) || 1))
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-6`}
+                          minValue={1}
+                          value={blendDisplayDims.h}
+                          onCommit={(rawValue) => {
+                          const h = Math.round(Number(rawValue))
                           updateBlend({
                             display_resolution: formatWxH(blendDisplayDims.w, h),
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                     <label className="tp-num-field">
                       <span>Overlap X (px)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={blendLayout.overlap?.x ?? 0}
-                        onChange={(e) => {
-                          const x = Math.max(0, Math.round(Number(e.target.value) || 0))
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-7`}
+                          minValue={0}
+                          value={blendLayout.overlap?.x ?? 0}
+                          onCommit={(rawValue) => {
+                          const x = Math.round(Number(rawValue))
                           updateBlend({
                             overlap: { x, y: blendLayout.overlap?.y ?? 0 },
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                     <label className="tp-num-field">
                       <span>Overlap Y (px)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        value={blendLayout.overlap?.y ?? 0}
-                        onChange={(e) => {
-                          const y = Math.max(0, Math.round(Number(e.target.value) || 0))
+                      <DraftNumberInput
+                          key={`${activeScreenKey}-num-8`}
+                          minValue={0}
+                          value={blendLayout.overlap?.y ?? 0}
+                          onCommit={(rawValue) => {
+                          const y = Math.round(Number(rawValue))
                           updateBlend({
                             overlap: { x: blendLayout.overlap?.x ?? 0, y },
                           })
-                        }}
-                      />
+                          }}
+                        />
                     </label>
                   </div>
+                  {blendNote && (
+                    <div className="tp-blend-note" role="status">
+                      {blendNote}
+                    </div>
+                  )}
                   {blendWarnings.length > 0 && (
                     <div className="tp-blend-warnings" role="status">
                       {blendWarnings.map((w) => (
@@ -515,6 +519,7 @@ export function TestPatternsTab({
                       </span>
                     ) : (
                       derivedBlendCanvas &&
+                      !blendNote &&
                       selectedScreen.resolution?.trim() && (
                         <button
                           type="button"
@@ -547,6 +552,7 @@ export function TestPatternsTab({
               )}
 
               <PatternControlGroups
+                key={activeScreenKey}
                 mode="screen"
                 style={activeStyle}
                 info={selectedResolved.info}
@@ -575,6 +581,7 @@ export function TestPatternsTab({
                 }
                 fieldErrors={fieldErrors}
               />
+              </div>
             </div>
           ) : (
             <div className="tp-empty-detail">

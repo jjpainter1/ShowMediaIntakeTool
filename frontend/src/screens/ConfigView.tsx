@@ -427,8 +427,8 @@ function ImageFormatSection({ config, onChange, error }: ImageFormatSectionProps
             })
           }
         >
-          <option value="yes">Yes — stills and numbered sequences</option>
-          <option value="no">No — video files only</option>
+          <option value="yes">Yes: stills and numbered sequences</option>
+          <option value="no">No: video files only</option>
         </select>
         <span className="field-hint">
           Codec, framerate, and audio checks are skipped for stills. Resolution is still validated.
@@ -1145,8 +1145,8 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   }))
                 }
               >
-                <option value="routed">Routed — filename selects the screen folder</option>
-                <option value="flat">Flat — validate against any screen; copy to _INCOMING</option>
+                <option value="routed">Routed: filename selects the screen folder</option>
+                <option value="flat">Flat: validate against any screen; copy to _INCOMING</option>
               </select>
               <span className="config-screens-lead">
                 Flat intake keeps original filenames. Passing files land in Media\_INCOMING;
@@ -1186,7 +1186,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                     delivery: { ...current.delivery, vendor_notes: event.target.value },
                   }))
                 }
-                placeholder="Additional instructions for content creators — included in the delivery spec when set"
+                placeholder="Additional instructions for content creators: included in the delivery spec when set"
               />
               <span className="config-screens-lead">
                 Appears in the generated delivery spec document before Key Rules.
@@ -1207,7 +1207,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   value={selectedPreset}
                   onChange={(event) => setSelectedPreset(event.target.value)}
                 >
-                  <option value="">— Select a preset —</option>
+                  <option value="">Select a preset</option>
                   <optgroup label="Built-in">
                     {presets.builtin.map((preset) => (
                       <option key={preset.preset_name} value={preset.preset_name}>
@@ -1430,8 +1430,8 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   handleConventionMode(event.target.value as 'default' | 'custom')
                 }
               >
-                <option value="default">Default — SCR##_content_v##_YYYYMMDD</option>
-                <option value="custom">Custom — build your own token order</option>
+                <option value="default">Default: SCR##_content_v##_YYYYMMDD</option>
+                <option value="custom">Custom: build your own token order</option>
               </select>
               <span className="config-screens-lead">
                 {conventionEnabled(config)
@@ -1579,7 +1579,7 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             <p className="config-screens-lead">
               Example: <code>{exampleFilename}</code>
               {(config.intake?.mode ?? 'routed') === 'flat'
-                ? ' Flat intake never blocks routing on filename issues — warnings only.'
+                ? ' Flat intake never blocks routing on filename issues: warnings only.'
                 : ''}
             </p>
             <div className="config-validation-grid">

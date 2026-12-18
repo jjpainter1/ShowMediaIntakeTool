@@ -336,7 +336,7 @@ export function updateScreenBlend(screen: ScreenDraft, patch: BlendLayoutPatch):
   return { ...screen, blend: next }
 }
 
-/** Plain-English warnings when the blend layout doesn't cover/match the screen. */
+/** Plain-English errors when the blend layout can't cover the screen. */
 export function blendFitWarnings(screen: ScreenDraft): string[] {
   const blend = screen.blend
   const screenDims = parseWxH(screen.resolution)
@@ -359,16 +359,47 @@ export function blendFitWarnings(screen: ScreenDraft): string[] {
     )
   }
   const canvas = computeBlendCanvasResolution(blend)
-  if (canvas && (canvas.width !== screenDims.w || canvas.height !== screenDims.h)) {
-    const explainedByShortfall =
-      (shortW || shortH) && canvas.width <= screenDims.w && canvas.height <= screenDims.h
-    if (!explainedByShortfall) {
-      warnings.push(
-        'The blend layout makes a ' + canvas.width + ' × ' + canvas.height + ' px canvas, but this screen is ' + screenDims.w + ' × ' + screenDims.h + ' px.',
-      )
-    }
+  if (canvas && ((canvas.width < screenDims.w && !shortW) || (canvas.height < screenDims.h && !shortH))) {
+    warnings.push(
+      'The blend layout makes a ' + canvas.width + ' × ' + canvas.height + ' px canvas, which can\'t cover this ' + screenDims.w + ' × ' + screenDims.h + ' px screen. Add projectors or reduce the overlap.',
+    )
   }
   return warnings
+}
+
+/**
+ * Informational note when the blend raster is larger than the screen (overscan).
+ * The raster is centered on the screen, so this is valid, not an error.
+ */
+export function blendOverscanNote(screen: ScreenDraft): string | null {
+  const screenDims = parseWxH(screen.resolution)
+  const canvas = computeBlendCanvasResolution(screen.blend)
+  if (!screenDims || !canvas) return null
+  const { width: bw, height: bh } = canvas
+  if (bw < screenDims.w || bh < screenDims.h || (bw === screenDims.w && bh === screenDims.h)) return null
+  const parts: string[] = []
+  if (bw > screenDims.w) {
+    const left = Math.floor((bw - screenDims.w) / 2)
+    const right = bw - screenDims.w - left
+    parts.push(left === right ? left + ' px overscan per side' : left + ' px overscan left, ' + right + ' px right')
+  }
+  if (bh > screenDims.h) {
+    const top = Math.floor((bh - screenDims.h) / 2)
+    const bottom = bh - screenDims.h - top
+    parts.push(top === bottom ? top + ' px overscan top and bottom' : top + ' px overscan top, ' + bottom + ' px bottom')
+  }
+  return (
+    'Blend raster is ' + bw + ' x ' + bh + ', centered on ' + screenDims.w + ' x ' + screenDims.h +
+    ' (' + parts.join('; ') + ')'
+  )
+}
+
+/** True when the blend raster is smaller than the screen on either axis. */
+export function blendCannotCover(screen: ScreenDraft): boolean {
+  const screenDims = parseWxH(screen.resolution)
+  const canvas = computeBlendCanvasResolution(screen.blend)
+  if (!screenDims || !canvas) return false
+  return canvas.width < screenDims.w || canvas.height < screenDims.h
 }
 
 export function computeBlendCanvasResolution(blend: BlendLayout | undefined): { width: number; height: number; text: string } | null {
@@ -426,16 +457,10 @@ export function resolvedShowDefaults(testPatterns: TestPatternSettings | undefin
 export function resolvedScreenSettings(screen: ScreenDraft, testPatterns: TestPatternSettings | undefined, checked?: TestPatternScreenResult) {
   const showDefaults = resolvedShowDefaults(testPatterns)
   
-  if (checked?.settings) {
-    return {
-      info: mergeDefaults(showDefaults.info, checked.settings.info),
-      layers: mergeDefaults(showDefaults.layers, checked.settings.layers),
-      horizontal_line: mergeDefaults(showDefaults.horizontal_line, checked.settings.horizontal_line),
-      projection: { square_px: checked.settings.projection?.square_px ?? showDefaults.projection.square_px },
-      led_gray: mergeDefaults(showDefaults.led_gray, checked.settings.led_gray)
-    }
-  }
-  
+  // The local draft is the source of truth for the controls. The backend check
+  // result can lag behind or drop values while a screen has an error, which made
+  // toggles look stuck. `checked` is kept for derived readouts and errors only.
+  void checked
   const overrides = screen.test_pattern?.overrides ?? {}
   
   return {

@@ -277,6 +277,17 @@ describe('geometry helpers', () => {
     expect(formatRowLetter(27)).toBe('AB')
   })
 
+  it('centers an overscan blend raster on the screen (8640x1080, 5 x 1920, overlap 200 = 8800)', () => {
+    const layout = { cols: 5, rows: 1, displayW: 1920, displayH: 1080, overlapX: 200, overlapY: 0 }
+    expect(blendCanvas(layout)).toEqual({ width: 8800, height: 1080 })
+    const zones = blendZones(layout, 8640, 1080)
+    expect(zones.vertical.map((z) => z.x)).toEqual([1640, 3360, 5080, 6800])
+    expect(zones.projectors.map((p) => p.x)).toEqual([-80, 1640, 3360, 5080, 6800])
+    // exact fit is unchanged
+    const fit = blendZones({ ...layout, overlapX: 240 }, 8640, 1080)
+    expect(fit.projectors.map((p) => p.x)).toEqual([0, 1680, 3360, 5040, 6720])
+  })
+
   it('snaps whole-pixel line coordinates (half-pixel offset for odd widths)', () => {
     expect(snapLineCoord(100, 1)).toBe(100.5)
     expect(snapLineCoord(100, 3)).toBe(100.5)

@@ -261,8 +261,30 @@ def test_validation_messages() -> None:
     for layout, expected in blend_cases:
         errors = screen_errors(dict(b, blend=layout))
         assert expected in errors, (layout, errors)
-    mismatch = screen_errors(dict(b, resolution="3600x1080"))
-    assert mismatch == ["The blend layout makes a 3640x1080 canvas, but SCR03 is set to 3600x1080."], mismatch
+    mismatch = screen_errors(dict(b, resolution="3840x1080"))
+    assert mismatch == [
+        "The blend layout makes a 3640x1080 canvas, which can't cover SCR03 at 3840x1080. "
+        "Add projectors or reduce the overlap."
+    ], mismatch
+    # A blend raster larger than the screen (overscan) is valid and centered.
+    wide = {
+        "id": "SCR02", "name": "Wide", "resolution": "8640x1080", "screen_type": "projection",
+        "blend": {"displays": {"cols": 5, "rows": 1}, "display_resolution": "1920x1080", "overlap": {"x": 200, "y": 0}},
+    }
+    over = tp.resolve_screen(wide, None, "Demo")
+    assert over["errors"] == [], over["errors"]
+    assert over["canvas"] == {"width": 8640, "height": 1080}, over["canvas"]
+    assert over["warnings"] == ["Blend raster is 8800 x 1080, centered on 8640 x 1080 (80 px overscan per side)."], over["warnings"]
+    zones = over["derived"]["blend"]["zones"]
+    assert [z["x"] for z in zones["vertical"]] == [1640, 3360, 5080, 6800], zones["vertical"]
+    assert [p["x"] for p in zones["projectors"]] == [-80, 1640, 3360, 5080, 6800], zones["projectors"]
+    short = tp.resolve_screen(dict(wide, blend=dict(wide["blend"], displays={"cols": 4, "rows": 1}, overlap={"x": 0, "y": 0})), None, "Demo")
+    assert [e["message"] for e in short["errors"]] == [
+        "The blend layout makes a 7680x1080 canvas, which can't cover SCR02 at 8640x1080. "
+        "Add projectors or reduce the overlap."
+    ], short["errors"]
+    fit = tp.resolve_screen(dict(wide, blend=dict(wide["blend"], overlap={"x": 240, "y": 0})), None, "Demo")
+    assert fit["errors"] == [] and not any("overscan" in w for w in fit["warnings"]), fit
 
     def override(group: dict) -> dict:
         return dict(led, test_pattern={"overrides": group})

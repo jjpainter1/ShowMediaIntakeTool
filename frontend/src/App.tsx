@@ -221,7 +221,7 @@ function App() {
   const connectionBanner =
     connectionState.status === 'reconnecting' ? (
       <div className="reconnect-banner">
-        <Banner>Lost connection to the backend — reconnecting…</Banner>
+        <Banner>Lost connection to the backend, reconnecting…</Banner>
       </div>
     ) : connectionState.status === 'failed' && mode === 'show' ? (
       <div className="reconnect-banner">

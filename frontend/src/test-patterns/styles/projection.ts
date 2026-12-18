@@ -6,7 +6,6 @@ export function drawProjection(
   ctx: Ctx2D,
   settings: PatternSettings,
   derived: Derived,
-  fontFamily: string,
 ): void {
   const { width, height } = settings
   const squares = derived.squares
@@ -100,6 +99,18 @@ export function drawProjection(
     ctx.lineTo(cx, height)
     ctx.stroke()
   }
+
+}
+
+/** Edge labels, drawn by drawPattern after all geometry so lines never cut through them. */
+export function drawProjectionEdgeLabels(
+  ctx: Ctx2D,
+  settings: PatternSettings,
+  derived: Derived,
+  fontFamily: string,
+): void {
+  const { width, height } = settings
+  const squares = derived.squares
 
   // 6. Edge labels (1..cols top & bottom, A..Z, AA.. left & right)
   if (squares && settings.layers.edge_labels) {

@@ -529,4 +529,45 @@ describe('custom Project Name', () => {
   it('defaults the override to blank so the show name is used', () => {
     expect(DEFAULT_INFO_SETTINGS.project_name_override).toBe('')
   })
+
+  it('round 6: draws panel and edge labels after all geometry and the horizontal line, before the info block', () => {
+    const styles: PatternStyle[] = ['led_color', 'led_gray', 'projection', 'projection_blend']
+    for (const style of styles) {
+      const s = makeSettings({
+        style,
+        width: style === 'projection_blend' ? 3640 : 1920,
+        height: 1080,
+        blend:
+          style === 'projection_blend'
+            ? { cols: 2, rows: 1, displayW: 1920, displayH: 1080, overlapX: 200, overlapY: 0 }
+            : null,
+        horizontalLine: {
+          enabled: true,
+          color: '#00ff00',
+          thickness_px: 6,
+          y_percent: 50,
+          above_info_block: false,
+        },
+      })
+      const { ctx, ops } = createMockCtx(s.width, s.height)
+      drawPattern(ctx, s)
+      const isLed = style === 'led_color' || style === 'led_gray'
+      const labelIdx = ops
+        .map((o, i) => ({ o, i }))
+        .filter(({ o }) => o.op === 'fillText' && (isLed ? /^C\d+/.test(o.text ?? '') : /^(1|A)$/.test(o.text ?? '')))
+        .map(({ i }) => i)
+      expect(labelIdx.length).toBeGreaterThan(0)
+      const firstLabel = Math.min(...labelIdx)
+      const lastArc = ops.map((o) => o.op).lastIndexOf('arc')
+      const hLineIdx = ops.findIndex((o) => o.op === 'fillRect' && o.fillStyle === '#00ff00')
+      const infoTextIdx = ops.findIndex((o) => o.op === 'fillText' && o.text === 'SCR01')
+      expect(firstLabel).toBeGreaterThan(lastArc)
+      expect(firstLabel).toBeGreaterThan(hLineIdx)
+      expect(infoTextIdx).toBeGreaterThan(Math.max(...labelIdx))
+      if (style === 'projection_blend') {
+        const badgeIdx = ops.findIndex((o) => o.op === 'fillText' && o.text === 'P1')
+        expect(firstLabel).toBeGreaterThan(badgeIdx)
+      }
+    }
+  })
 })

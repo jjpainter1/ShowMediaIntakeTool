@@ -179,7 +179,22 @@ def test_lines_and_names() -> None:
     assert tp.pattern_filename("SCR01", "Demo", 10, 20) == "SCR01_Demo_TestPattern_10x20.png"
     for bad in ("../x", "a/b", "a\\\\b", "C:", "CON.", "", "a b", None, "a\x00"):
         assert tp.pattern_filename(bad, "Demo", 10, 20) is None, bad
+    for bad in ("../x", "a/b", "a\\b", "C:", "CON.", "", "   ", None, "a\x00"):
         assert tp.pattern_filename("SCR01", bad, 10, 20) is None, bad
+    # Show names may contain spaces.
+    assert tp.pattern_filename("SCR01", "Demo Show", 10, 20) == "SCR01_Demo Show_TestPattern_10x20.png"
+    from modules.config import ConfigInvalidError, _require_show_name_safe
+    _require_show_name_safe("Demo Show 2026")
+    _require_show_name_safe("  Demo Show  ")
+    for bad in ("   ", "Demo/Show", "Demo.Show"):
+        try:
+            _require_show_name_safe(bad)
+        except ConfigInvalidError:
+            pass
+        else:
+            raise AssertionError(f"show_name {bad!r} should be rejected")
+    from modules.setup import show_folder_name
+    assert show_folder_name("Demo Show", "2026-12-18") == "Demo Show_20261218"
     assert tp.OUTPUT_FOLDER == "Media\\_REFERENCE\\TestPatterns"
     print("PASS  info block text, file names, and the output folder")
 

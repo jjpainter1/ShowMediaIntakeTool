@@ -6,7 +6,6 @@ export function drawLedGray(
   ctx: Ctx2D,
   settings: PatternSettings,
   derived: Derived,
-  fontFamily: string,
 ): void {
   const { width, height, ledGray } = settings
   const panels = derived.panels
@@ -16,7 +15,6 @@ export function drawLedGray(
   const panel1 = safeHexColor(ledGray.panel_color_1, '#9c9c9c')
   const panel2 = safeHexColor(ledGray.panel_color_2, '#525252')
   const gridColor = safeHexColor(ledGray.grid_color, '#d62828')
-  const textColor = safeHexColor(ledGray.text_color, '#ffffff')
   const crosshairColor = safeHexColor(ledGray.crosshair_color, '#ffffff')
 
   // 1. Opaque background
@@ -54,29 +52,6 @@ export function drawLedGray(
       ctx.lineTo(width, y)
     }
     ctx.stroke()
-  }
-
-  // 4. Panel labels
-  if (settings.layers.panel_labels) {
-    const minSide = Math.min(pw, ph)
-    const fontSize = Math.max(10, Math.floor(minSide * 0.16))
-    const inset = Math.max(4, Math.round(minSide * 0.07))
-    ctx.fillStyle = textColor
-    ctx.font = `600 ${fontSize}px ${fontFamily}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-
-    for (let r = 0; r < rows; r++) {
-      const y = r * ph
-      const actualH = Math.min(ph, height - y)
-      if (actualH < 18) continue
-      for (let c = 0; c < cols; c++) {
-        const x = c * pw
-        const actualW = Math.min(pw, width - x)
-        if (actualW < 24) continue
-        fillTextOutlined(ctx, formatPanelLabel(c, r, cols, rows), x + inset, y + inset, fontSize)
-      }
-    }
   }
 
   const strokeWidth = Math.max(1.5, Math.min(3, height / 540))
@@ -139,5 +114,42 @@ export function drawLedGray(
       ctx.lineTo(cx, height)
     }
     ctx.stroke()
+  }
+}
+
+/** Panel labels, drawn by drawPattern after all geometry so lines never cut through them. */
+export function drawLedGrayPanelLabels(
+  ctx: Ctx2D,
+  settings: PatternSettings,
+  derived: Derived,
+  fontFamily: string,
+): void {
+  const { width, height } = settings
+  const panels = derived.panels
+  if (!panels) return
+  const { cols, rows, panel_w: pw, panel_h: ph } = panels
+  const textColor = safeHexColor(settings.ledGray.text_color, '#ffffff')
+
+  // 4. Panel labels
+  if (settings.layers.panel_labels) {
+    const minSide = Math.min(pw, ph)
+    const fontSize = Math.max(10, Math.floor(minSide * 0.16))
+    const inset = Math.max(4, Math.round(minSide * 0.07))
+    ctx.fillStyle = textColor
+    ctx.font = `600 ${fontSize}px ${fontFamily}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+
+    for (let r = 0; r < rows; r++) {
+      const y = r * ph
+      const actualH = Math.min(ph, height - y)
+      if (actualH < 18) continue
+      for (let c = 0; c < cols; c++) {
+        const x = c * pw
+        const actualW = Math.min(pw, width - x)
+        if (actualW < 24) continue
+        fillTextOutlined(ctx, formatPanelLabel(c, r, cols, rows), x + inset, y + inset, fontSize)
+      }
+    }
   }
 }

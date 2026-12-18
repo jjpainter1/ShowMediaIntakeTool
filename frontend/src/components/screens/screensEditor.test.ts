@@ -709,3 +709,20 @@ describe('card accent palette', () => {
     expect(appCss).toMatch(/--screen-card-tint: rgb\(from var\(--card-accent\) r g b \/ var\(--screen-card-tint-opacity\)\)/)
   })
 })
+
+describe('show name with spaces', () => {
+  it('round 6: allows spaces in the show name but not an empty or whitespace-only name', async () => {
+    const { isShowNameSafe, validateShowInfo } = await import('../../lib/configValidation')
+    for (const good of ['Demo Show', 'Demo Show 2026', '  Demo Show  ', 'Demo_Show-1']) {
+      expect(isShowNameSafe(good)).toBe(true)
+    }
+    for (const bad of ['', '   ', 'Demo/Show', 'Demo.Show']) {
+      expect(isShowNameSafe(bad)).toBe(false)
+    }
+    const base = { ...showWith([]), show_name: 'Demo Show' }
+    expect(validateShowInfo(base).show_name).toBeUndefined()
+    expect(validateShowInfo({ ...base, show_name: 'Demo/Show' }).show_name).toBe(
+      'Only letters, digits, spaces, hyphens, and underscores',
+    )
+  })
+})

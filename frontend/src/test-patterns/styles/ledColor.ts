@@ -6,7 +6,6 @@ export function drawLedColor(
   ctx: Ctx2D,
   settings: PatternSettings,
   derived: Derived,
-  fontFamily: string,
 ): void {
   const { width, height } = settings
   const panels = derived.panels
@@ -47,29 +46,6 @@ export function drawLedColor(
       ctx.lineTo(width, y)
     }
     ctx.stroke()
-  }
-
-  // 4. Panel labels (C01·R1 ...)
-  if (settings.layers.panel_labels) {
-    const minSide = Math.min(pw, ph)
-    const fontSize = Math.max(10, Math.floor(minSide * 0.16))
-    const inset = Math.max(4, Math.round(minSide * 0.07))
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)'
-    ctx.font = `600 ${fontSize}px ${fontFamily}`
-    ctx.textAlign = 'left'
-    ctx.textBaseline = 'top'
-
-    for (let r = 0; r < rows; r++) {
-      const y = r * ph
-      const actualH = Math.min(ph, height - y)
-      if (actualH < 18) continue
-      for (let c = 0; c < cols; c++) {
-        const x = c * pw
-        const actualW = Math.min(pw, width - x)
-        if (actualW < 24) continue
-        fillTextOutlined(ctx, formatPanelLabel(c, r, cols, rows), x + inset, y + inset, fontSize)
-      }
-    }
   }
 
   const strokeWidth = Math.max(1.5, Math.min(3, height / 540))
@@ -123,5 +99,41 @@ export function drawLedColor(
     ctx.moveTo(cx, 0)
     ctx.lineTo(cx, height)
     ctx.stroke()
+  }
+}
+
+/** Panel labels, drawn by drawPattern after all geometry so lines never cut through them. */
+export function drawLedColorPanelLabels(
+  ctx: Ctx2D,
+  settings: PatternSettings,
+  derived: Derived,
+  fontFamily: string,
+): void {
+  const { width, height } = settings
+  const panels = derived.panels
+  if (!panels) return
+  const { cols, rows, panel_w: pw, panel_h: ph } = panels
+
+  // 4. Panel labels (C01·R1 ...)
+  if (settings.layers.panel_labels) {
+    const minSide = Math.min(pw, ph)
+    const fontSize = Math.max(10, Math.floor(minSide * 0.16))
+    const inset = Math.max(4, Math.round(minSide * 0.07))
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)'
+    ctx.font = `600 ${fontSize}px ${fontFamily}`
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'top'
+
+    for (let r = 0; r < rows; r++) {
+      const y = r * ph
+      const actualH = Math.min(ph, height - y)
+      if (actualH < 18) continue
+      for (let c = 0; c < cols; c++) {
+        const x = c * pw
+        const actualW = Math.min(pw, width - x)
+        if (actualW < 24) continue
+        fillTextOutlined(ctx, formatPanelLabel(c, r, cols, rows), x + inset, y + inset, fontSize)
+      }
+    }
   }
 }

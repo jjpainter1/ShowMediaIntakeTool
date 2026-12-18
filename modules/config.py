@@ -9,9 +9,11 @@ from pathlib import Path
 from modules.filename_parser import ALLOWED_TOKENS, DEFAULT_TOKENS, ROUTING_TOKEN
 from modules.media_formats import ExpectedMediaConfig, normalize_extension, parse_expected_media
 
-# Only letters, digits, hyphens, underscores — no spaces or special characters.
+# Only letters, digits, hyphens, underscores, no spaces or special characters.
 # \Z (not $) so a trailing newline does not count as the end of the id.
 FILENAME_SAFE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+# Show names may also contain spaces between words (leading and trailing spaces are ignored).
+SHOW_NAME_SAFE = re.compile(r"\A[A-Za-z0-9_ -]+\Z")
 MAX_SCREEN_ID_LENGTH = 64
 MAX_RESOLUTION_SIDE = 32768
 SCREEN_ID_TOO_LONG = "Screen ids can be at most 64 characters."
@@ -743,6 +745,17 @@ def _require(data: dict, key: str, parent: str = "") -> object:
     return value
 
 
+def _require_show_name_safe(value: str) -> None:
+    name = value.strip()
+    if not name:
+        raise ConfigInvalidError("Field 'show_name' is required.")
+    if SHOW_NAME_SAFE.fullmatch(name) is None:
+        raise ConfigInvalidError(
+            f"Field 'show_name' contains invalid characters: '{name}'. "
+            "Only letters, digits, spaces, hyphens, and underscores are allowed."
+        )
+
+
 def _require_filename_safe(value: str, label: str) -> None:
     if FILENAME_SAFE.fullmatch(value) is None:
         raise ConfigInvalidError(
@@ -772,7 +785,7 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
 
     # Top-level required fields
     show_name = str(_require(data, "show_name"))
-    _require_filename_safe(show_name, "show_name")
+    _require_show_name_safe(show_name)
 
     show_date = str(_require(data, "show_date"))
     if not _DATE_RE.match(show_date):

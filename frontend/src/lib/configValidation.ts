@@ -7,6 +7,8 @@ export type ConfigTab = 'info' | 'specs' | 'screens' | 'test_patterns' | 'valida
 export type FieldErrors = Record<string, string>
 
 const FILENAME_SAFE = /^[A-Za-z0-9_-]+$/
+// Show names may also contain spaces between words (checked after trimming).
+const SHOW_NAME_SAFE = /^[A-Za-z0-9_ -]+$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export const DEFAULT_FILENAME_TOKENS = ['screen', 'content', 'version', 'date'] as const
@@ -101,6 +103,12 @@ export function conventionUsesShowToken(config: ShowConfigData): boolean {
 
 export function isFilenameSafe(value: string): boolean {
   return FILENAME_SAFE.test(value)
+}
+
+/** Show name rule: letters, digits, spaces, hyphens, underscores. Leading and trailing spaces are ignored. */
+export function isShowNameSafe(value: string): boolean {
+  const name = value.trim()
+  return name !== '' && SHOW_NAME_SAFE.test(name)
 }
 
 /** Same sentence as modules.config.windows_screen_folder_clash.
@@ -221,8 +229,8 @@ export function validateShowInfo(config: ShowConfigData): FieldErrors {
   const errors: FieldErrors = {}
   if (!config.show_name.trim()) {
     errors.show_name = 'Show name is required'
-  } else if (!isFilenameSafe(config.show_name)) {
-    errors.show_name = 'Only letters, digits, hyphens, and underscores'
+  } else if (!isShowNameSafe(config.show_name)) {
+    errors.show_name = 'Only letters, digits, spaces, hyphens, and underscores'
   }
   if (!config.show_date.trim()) {
     errors.show_date = 'Show date is required'

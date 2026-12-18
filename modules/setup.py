@@ -13,7 +13,7 @@ from modules.config import (
     ConfigError,
     ConfigNotFoundError,
     ConfigInvalidError,
-    FILENAME_SAFE,
+    SHOW_NAME_SAFE,
     load_config,
     create_starter_config,
     validate_config,
@@ -110,10 +110,12 @@ def open_in_editor(file_path: Path) -> bool:
 def show_folder_name(show_name: str, show_date: str) -> str:
     """Build the on-disk folder name: ShowName_YYYYMMDD."""
     name = show_name.strip()
-    if not FILENAME_SAFE.match(name):
+    if not name:
+        raise ConfigError("Show name is required.")
+    if not SHOW_NAME_SAFE.match(name):
         raise ConfigError(
             f"Show name '{name}' contains invalid characters. "
-            "Only letters, digits, hyphens, and underscores are allowed."
+            "Only letters, digits, spaces, hyphens, and underscores are allowed."
         )
     try:
         parsed = date.fromisoformat(show_date)

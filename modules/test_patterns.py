@@ -90,6 +90,8 @@ GROUPS = ("info", "layers", "projection", "led_gray", "horizontal_line")
 _COLOR_RE = re.compile(r"\A#[0-9A-Fa-f]{6}\Z")
 _SIZE_RE = re.compile(r"\A(\d+)x(\d+)\Z")
 _FILENAME_SAFE_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+# Show names may contain spaces; they are fine in PNG file names on Windows and Linux.
+_SHOW_NAME_FILE_RE = re.compile(r"\A[A-Za-z0-9_ -]+\Z")
 _DISPLAY_NAME_RE = re.compile(r"\A[A-Za-z0-9 _.()&-]+\Z")
 
 
@@ -515,8 +517,9 @@ def pattern_filename(screen_id: object, show_name: object, width: int, height: i
     """``<ScreenID>_<ShowName>_TestPattern_<W>x<H>.png``, or None if a part is unsafe."""
     if not (isinstance(screen_id, str) and _FILENAME_SAFE_RE.match(screen_id)):
         return None
-    if not (isinstance(show_name, str) and _FILENAME_SAFE_RE.match(show_name)):
+    if not (isinstance(show_name, str) and show_name.strip() and _SHOW_NAME_FILE_RE.match(show_name.strip())):
         return None
+    show_name = show_name.strip()
     return f"{screen_id}_{show_name}_TestPattern_{width}x{height}.png"
 
 
@@ -918,7 +921,7 @@ def check(body: dict) -> dict:
             and result["filename"] is None
             and isinstance(show_name, str)
             and show_name
-            and not _FILENAME_SAFE_RE.match(show_name)
+            and not _SHOW_NAME_FILE_RE.match(show_name.strip())
         ):
             warnings.append(ScreenIssue(
                 index,

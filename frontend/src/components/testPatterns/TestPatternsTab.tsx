@@ -4,7 +4,7 @@ import { screenRowKey } from '../screens/screenList'
 import { screenAccent } from '../screens/screenMotion'
 import { useTestPatternExport } from '../screens/useTestPatternExport'
 import { ExportTestPatternsFeedback } from '../screens/ExportTestPatternsControl'
-import { DraftNumberInput } from './DraftNumberInput'
+import { DraftNumberInput, MathNumberInput } from './DraftNumberInput'
 import { PatternPreview } from './PatternPreview'
 import { PatternControlGroups } from './PatternControlGroups'
 import { useTestPatternCheck } from './useTestPatternCheck'
@@ -346,7 +346,7 @@ export function TestPatternsTab({
                     <div className="tp-field-block">
                       <span className="tp-field-label">{panelSizeLabel}</span>
                       <div className="tp-panel-size-inputs">
-                        <DraftNumberInput
+                        <MathNumberInput
                             key={`${activeScreenKey}-num-1`}
                           aria-label={panelIsLed ? 'Panel width in pixels' : 'Grid tile width in pixels'}
                             minValue={1}
@@ -362,7 +362,7 @@ export function TestPatternsTab({
                             }}
                           />
                         <span className="tp-times" aria-hidden="true">×</span>
-                        <DraftNumberInput
+                        <MathNumberInput
                             key={`${activeScreenKey}-num-2`}
                           aria-label={panelIsLed ? 'Panel height in pixels' : 'Grid tile height in pixels'}
                             minValue={1}
@@ -383,6 +383,7 @@ export function TestPatternsTab({
                           </span>
                         )}
                       </div>
+                      <span className="tp-panel-size-hint">Math ok: *, /, +, -</span>
                       {fieldErrors['panel_resolution'] && (
                         <div className="tp-field-error" role="alert">
                           {fieldErrors['panel_resolution']}

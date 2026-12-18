@@ -598,4 +598,36 @@ describe('TestPatternsTab SSR markup', () => {
 
     expect(html).toContain('No screens yet.')
   })
+
+  it('round 5: panel and grid tile size inputs accept math as text', () => {
+    const html = renderToStaticMarkup(
+      createElement(TestPatternsTab, {
+        showPath: '/tmp/show',
+        showName: 'Mansion Gala',
+        screens: [
+          {
+            uid: 'u1',
+            id: 'SCR01',
+            name: 'LED Wall',
+            resolution: '768x1536',
+            screen_type: 'led',
+            panel_resolution: '192x192',
+            test_pattern: { style: 'led_color' },
+          },
+        ],
+        testPatterns: undefined,
+        active: true,
+        onScreensChange: noop,
+        onTestPatternsChange: noop,
+      }),
+    )
+    const at = html.indexOf('aria-label="Panel width in pixels"')
+    expect(at).toBeGreaterThan(-1)
+    expect(html).toContain('aria-label="Panel height in pixels"')
+    const tagStart = html.lastIndexOf('<input', at)
+    const tag = html.slice(tagStart, html.indexOf('>', at))
+    expect(tag).toContain('type="text"')
+    expect(tag).toContain('Math ok: *, /, +, -')
+    expect(html).not.toContain('\u2014')
+  })
 })

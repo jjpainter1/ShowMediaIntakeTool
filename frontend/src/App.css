@@ -249,9 +249,19 @@
   gap: 0.3rem;
 }
 
+.show-card {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
 .show-card-name {
   font-size: 1.05rem;
   line-height: 1.25;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .show-card-meta {
@@ -2966,10 +2976,11 @@ code {
 
 .screen-card-fields {
   flex: 1 1 28rem;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
   align-items: start;
-  gap: 0.65rem;
+  gap: 12px;
 }
 
 /* A note under one input must not push the others down or spill sideways. */
@@ -2987,7 +2998,12 @@ code {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  min-width: 15rem;
+  /* Fixed width so the placeholder text never widens the card and shifts the fields. */
+  flex: 0 0 240px;
+  width: 240px;
+  min-width: 0;
+  overflow: hidden;
+  box-sizing: border-box;
   padding: 0.55rem 0.7rem;
   background: var(--screen-stage);
   border: 1px solid var(--screen-border);
@@ -3235,6 +3251,7 @@ code {
   }
 
   .aspect-card {
+    flex: 1 1 100%;
     width: 100%;
   }
 }
@@ -4314,10 +4331,17 @@ code {
   min-height: 100%;
   width: max-content;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  /* Do not shrink below the zoomed canvas, or centering would clip the left and top edges. */
+  flex: none;
+  align-items: flex-start;
+  justify-content: flex-start;
   box-sizing: border-box;
   padding: 12px;
+  margin: auto;
+}
+
+/* Auto margins center the canvas when it fits and collapse to 0 when it overflows, so every edge stays reachable. */
+.tp-zoom-center > .tp-preview-canvas.tp-zoom-canvas {
   margin: auto;
 }
 
@@ -4571,4 +4595,38 @@ code {
 .tp-project-name-field input[type="text"] {
   flex: 1;
   min-width: 0;
+}
+
+/* Screens tab: keep inputs inside their grid cells so focus rings never overlap the next field. */
+.screens-editor .screen-card-fields > .field {
+  min-width: 0;
+}
+
+.screens-editor .screen-card input,
+.screens-editor .screen-card select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.screens-editor .aspect-card-wait {
+  overflow-wrap: anywhere;
+}
+
+/* Square size (px): slider paired with the numeric input. */
+.tp-square-size-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.tp-square-size-control input[type="range"] {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
+
+.tp-panel-size-hint {
+  font-size: 0.72rem;
+  color: #8b949e;
 }

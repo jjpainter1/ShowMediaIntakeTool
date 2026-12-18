@@ -338,7 +338,7 @@ describe('rendered screens editor', () => {
 
   it('leaves the stage empty while the resolution is incomplete', () => {
     const html = renderToStaticMarkup(createElement(AspectCard, { resolution: '3840x' }))
-    expect(html).toContain('Aspect appears with a resolution like 1920x1080')
+    expect(html).toContain('Enter width and height')
     expect(html).not.toContain('32:9')
   })
 

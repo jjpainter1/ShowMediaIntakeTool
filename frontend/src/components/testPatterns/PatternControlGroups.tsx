@@ -496,13 +496,25 @@ export const PatternControlGroups = ({
           <div
             className="tp-group-body"
           >
-            <label htmlFor="projection-square-size">Square size (px)</label>
-            <DraftNumberInput
+            <div className="tp-square-size-control">
+              <label htmlFor="projection-square-size">Square size (px)</label>
+              <DraftNumberInput
                 id="projection-square-size"
                 minValue={1}
                 value={projection.square_px}
                 onCommit={(rawValue) => onChangeProjection({ square_px: Number(rawValue) })}
               />
+              <input
+                id="projection-square-size-slider"
+                type="range"
+                min={20}
+                max={400}
+                step={1}
+                aria-label="Square size slider"
+                value={Math.min(400, Math.max(20, projection.square_px))}
+                onChange={(e) => onChangeProjection({ square_px: Number(e.target.value) })}
+              />
+            </div>
             <FieldError message={fieldErrors?.['projection.square_px']} />
           </div>
         </section>

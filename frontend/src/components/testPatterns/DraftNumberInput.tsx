@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type InputHTMLAttributes } from 'react'
+import { evaluateMathExpr } from '../../lib/mathExpr'
 
 type DraftNumberInputProps = Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -60,6 +61,70 @@ export function DraftNumberInput({ value, onCommit, minValue = 1, ...rest }: Dra
           setDraft(String(lastCommitted.current))
         }
         rest.onBlur?.(e)
+      }}
+    />
+  )
+}
+
+type MathNumberInputProps = Omit<DraftNumberInputProps, 'step'>
+
+/**
+ * Text input for a whole-number size that also accepts math, e.g. "192/2", "128*2" or "192x2".
+ * Plain whole numbers commit while typing; expressions commit on Enter or blur.
+ * Invalid or empty input on blur restores the last committed value.
+ */
+export function MathNumberInput({ value, onCommit, minValue = 1, ...rest }: MathNumberInputProps) {
+  const [draft, setDraft] = useState(String(value))
+  const lastCommitted = useRef(value)
+
+  useEffect(() => {
+    if (value !== lastCommitted.current) {
+      lastCommitted.current = value
+      setDraft(String(value))
+    }
+  }, [value])
+
+  function commit(n: number) {
+    lastCommitted.current = n
+    if (n !== value) onCommit(n)
+  }
+
+  function commitDraft() {
+    const raw = draft.trim()
+    const n = raw === '' ? null : evaluateMathExpr(raw)
+    if (n !== null && n >= minValue) {
+      commit(n)
+      setDraft(String(n))
+    } else {
+      setDraft(String(lastCommitted.current))
+    }
+  }
+
+  return (
+    <input
+      {...rest}
+      type="text"
+      inputMode="decimal"
+      title={rest.title ?? 'Math ok: *, /, +, -'}
+      value={draft}
+      onChange={(e) => {
+        const raw = e.target.value
+        setDraft(raw)
+        if (/^\d+$/.test(raw.trim())) {
+          const n = Number(raw)
+          if (n >= minValue) commit(n)
+        }
+      }}
+      onBlur={(e) => {
+        commitDraft()
+        rest.onBlur?.(e)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          commitDraft()
+        }
+        rest.onKeyDown?.(e)
       }}
     />
   )

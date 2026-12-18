@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { PatternHorizontalLineSettings, PatternInfoSettings, PatternLayerSettings, PatternLedGraySettings, PatternStyle } from '../../lib/api'
 import { DraftNumberInput } from './DraftNumberInput'
 import { HORIZONTAL_LINE_SWATCHES, type OverrideGroupKey } from './testPatternState'
@@ -56,12 +57,15 @@ const GroupHeader = ({
   mode,
   usingDefaults,
   onToggleUseDefaults,
+  action,
 }: {
   title: string
   overrideGroupKey?: OverrideGroupKey
   mode: 'screen' | 'defaults'
   usingDefaults?: boolean
   onToggleUseDefaults?: (group: OverrideGroupKey, useDefaults: boolean) => void
+  /** Optional control shown on the right side of the header row, e.g. the section on/off switch. */
+  action?: ReactNode
 }) => (
   <div className="tp-group-header">
     <h3>{title}</h3>
@@ -75,6 +79,7 @@ const GroupHeader = ({
         Reset to defaults
       </button>
     )}
+    {action && <div className="tp-group-header-action">{action}</div>}
   </div>
 )
 
@@ -198,16 +203,17 @@ export const PatternControlGroups = ({
           mode={mode}
           usingDefaults={getInherited('info')}
           onToggleUseDefaults={onToggleUseDefaults}
+          action={
+            <ToggleSwitch
+              label="Show info block"
+              checked={info.enabled}
+              onChange={(enabled) => onChangeInfo({ enabled })}
+            />
+          }
         />
         <div
           className="tp-group-body"
         >
-          <ToggleSwitch
-            label="Show info block"
-            checked={info.enabled}
-
-            onChange={(enabled) => onChangeInfo({ enabled })}
-          />
           <div
             className={`tp-info-details${
               !info.enabled ? ' tp-dimmed' : ''
@@ -335,15 +341,18 @@ export const PatternControlGroups = ({
           mode={mode}
           usingDefaults={getInherited('horizontal_line')}
           onToggleUseDefaults={onToggleUseDefaults}
+          action={
+            <ToggleSwitch
+              label="Show horizontal line"
+              checked={horizontalLine.enabled}
+              onChange={(enabled) => onChangeHorizontalLine({ enabled })}
+            />
+          }
         />
+        {horizontalLine.enabled && (
         <div
           className="tp-group-body"
         >
-          <ToggleSwitch
-            label="Show horizontal line"
-            checked={horizontalLine.enabled}
-            onChange={(enabled) => onChangeHorizontalLine({ enabled })}
-          />
 
           {horizontalLine.enabled && (
             <>
@@ -479,6 +488,7 @@ export const PatternControlGroups = ({
             </>
           )}
         </div>
+        )}
       </section>
 
       {/* Style options */}
@@ -551,6 +561,7 @@ export const PatternControlGroups = ({
               />
             ))}
 
+            <div className="tp-led-number-row">
             {/* Grid line */}
             <div className="tp-led-grid-line">
               <label htmlFor="led-grid-line">Grid line (px)</label>
@@ -602,6 +613,7 @@ export const PatternControlGroups = ({
                 }}
               />
               <FieldError message={fieldErrors?.['led_gray.crosshair_length_px']} />
+            </div>
             </div>
           </div>
         </section>

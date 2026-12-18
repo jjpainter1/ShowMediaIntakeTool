@@ -1,7 +1,10 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { evaluateMathExpr, splitResolution } from '../../lib/mathExpr'
 import type { CSSProperties, PointerEvent, KeyboardEvent } from 'react'
 import type { FieldErrors } from '../../lib/configValidation'
 import { AspectCard } from './AspectCard'
+import { normalizeScreenColor, SCREEN_ACCENTS, SCREEN_EXTRA_COLORS } from './screenMotion'
 import { parseFramerateDraft } from './framerateDraft'
 import { screenLabel, type ScreenDraft } from './screenList'
 import type { DragEndReason } from './screenOrder'
@@ -115,6 +118,276 @@ function CompactChoice({
   )
 }
 
+
+function CustomResolutionFields({
+  label,
+  resolution,
+  invalid,
+  onCommit,
+}: {
+  label: string
+  resolution: string
+  invalid: boolean
+  onCommit: (resolution: string) => void
+}) {
+  const parts = splitResolution(resolution)
+  const [wDraft, setWDraft] = useState(parts ? parts.w : '')
+  const [hDraft, setHDraft] = useState(parts ? parts.h : '')
+  const [wBad, setWBad] = useState(false)
+  const [hBad, setHBad] = useState(false)
+  const committedW = parts ? parts.w : ''
+  const committedH = parts ? parts.h : ''
+
+  // Follow outside changes (undo, reload, duplicate) unless the user is mid-edit.
+  // Adjusting state during render is the React-recommended pattern for this.
+  const [seenW, setSeenW] = useState(committedW)
+  const [seenH, setSeenH] = useState(committedH)
+  if (seenW !== committedW) {
+    setSeenW(committedW)
+    if (!(wDraft === committedW || (committedW !== '' && evaluateMathExpr(wDraft) === Number(committedW)))) {
+      setWDraft(committedW)
+    }
+    setWBad(false)
+  }
+  if (seenH !== committedH) {
+    setSeenH(committedH)
+    if (!(hDraft === committedH || (committedH !== '' && evaluateMathExpr(hDraft) === Number(committedH)))) {
+      setHDraft(committedH)
+    }
+    setHBad(false)
+  }
+
+  function commit(axis: 'w' | 'h') {
+    const raw = axis === 'w' ? wDraft : hDraft
+    const setBad = axis === 'w' ? setWBad : setHBad
+    const setDraft = axis === 'w' ? setWDraft : setHDraft
+    if (raw.trim() === '') {
+      setBad(false)
+      return
+    }
+    const value = evaluateMathExpr(raw)
+    if (value === null) {
+      setBad(true)
+      return
+    }
+    setBad(false)
+    setDraft(String(value))
+    const otherRaw = axis === 'w' ? hDraft : wDraft
+    const other = evaluateMathExpr(otherRaw) ?? (axis === 'w' ? (committedH ? Number(committedH) : null) : committedW ? Number(committedW) : null)
+    if (other === null) {
+      return
+    }
+    const w = axis === 'w' ? value : other
+    const h = axis === 'w' ? other : value
+    const next = `${w}x${h}`
+    if (next !== resolution) {
+      onCommit(next)
+    }
+  }
+
+  function onTyped(axis: 'w' | 'h', raw: string) {
+    if (axis === 'w') {
+      setWDraft(raw)
+      setWBad(false)
+    } else {
+      setHDraft(raw)
+      setHBad(false)
+    }
+    // Plain numbers update the resolution right away once both sides are plain numbers.
+    const wText = axis === 'w' ? raw : wDraft
+    const hText = axis === 'w' ? hDraft : raw
+    if (/^\d+$/.test(wText.trim()) && /^\d+$/.test(hText.trim())) {
+      const w = Number(wText)
+      const h = Number(hText)
+      if (w > 0 && h > 0) {
+        const next = `${w}x${h}`
+        if (next !== resolution) {
+          onCommit(next)
+        }
+      }
+    }
+  }
+
+  return (
+    <div className="screen-custom-resolution">
+      <label>
+        <span>Width</span>
+        <input
+          value={wDraft}
+          placeholder="192*4"
+          inputMode="text"
+          className={wBad || invalid ? 'is-invalid' : undefined}
+          aria-invalid={wBad || invalid ? true : undefined}
+          aria-label={`Custom width for ${label}`}
+          data-screen-field="resolution"
+          onChange={(event) => onTyped('w', event.target.value)}
+          onBlur={() => commit('w')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit('w')
+            }
+          }}
+        />
+      </label>
+      <span className="screen-custom-resolution-x" aria-hidden="true">
+        x
+      </span>
+      <label>
+        <span>Height</span>
+        <input
+          value={hDraft}
+          placeholder="192*8"
+          inputMode="text"
+          className={hBad || invalid ? 'is-invalid' : undefined}
+          aria-invalid={hBad || invalid ? true : undefined}
+          aria-label={`Custom height for ${label}`}
+          onChange={(event) => onTyped('h', event.target.value)}
+          onBlur={() => commit('h')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              commit('h')
+            }
+          }}
+        />
+      </label>
+      <span className="screen-custom-resolution-hint">
+        {wBad || hBad ? 'Enter a number or math like 192*4' : 'Math ok: *, /, +, -'}
+      </span>
+    </div>
+  )
+}
+
+
+function ScreenColorTab({
+  label,
+  accent,
+  custom,
+  onPick,
+}: {
+  label: string
+  accent: string
+  custom: string | null
+  onPick: (color: string | null) => void
+}) {
+  const tabRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const open = pos !== null
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node
+      if (popRef.current?.contains(target) || tabRef.current?.contains(target)) return
+      setPos(null)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setPos(null)
+        tabRef.current?.focus()
+      }
+    }
+    const close = () => setPos(null)
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [open])
+
+  function toggle() {
+    if (open) {
+      setPos(null)
+      return
+    }
+    const rect = tabRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const width = 236
+    const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - 190))
+    setPos({ top, left })
+  }
+
+  const current = accent.toLowerCase()
+  const swatches = [...SCREEN_ACCENTS, ...SCREEN_EXTRA_COLORS]
+
+  return (
+    <>
+      <button
+        ref={tabRef}
+        type="button"
+        className="screen-color-tab"
+        title="Click to pick screen color"
+        aria-label={`Pick color for ${label}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={toggle}
+      />
+      {pos &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="screen-color-popover"
+            role="dialog"
+            aria-label={`Screen color for ${label}`}
+            style={{ top: pos.top, left: pos.left }}
+          >
+            <div className="screen-color-title">Screen Color</div>
+            <div className="screen-color-swatches">
+              {swatches.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={'screen-color-swatch' + (color.toLowerCase() === current ? ' is-active' : '')}
+                  style={{ background: color }}
+                  title={color}
+                  aria-label={`Use color ${color}`}
+                  aria-pressed={color.toLowerCase() === current}
+                  onClick={() => {
+                    onPick(color.toLowerCase())
+                    setPos(null)
+                  }}
+                />
+              ))}
+            </div>
+            <div className="screen-color-footer">
+              <label className="screen-color-custom">
+                <span>Custom</span>
+                <input
+                  type="color"
+                  value={current}
+                  aria-label={`Custom color for ${label}`}
+                  onChange={(event) => onPick(event.target.value.toLowerCase())}
+                />
+              </label>
+              {custom && (
+                <button
+                  type="button"
+                  className="screen-color-reset"
+                  onClick={() => {
+                    onPick(null)
+                    setPos(null)
+                  }}
+                >
+                  Reset to auto
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 export function ScreenCard({
   screen,
   index,
@@ -185,6 +458,18 @@ export function ScreenCard({
       role="listitem"
       aria-label={`Screen ${position} of ${count}: ${label}`}
     >
+      <ScreenColorTab
+        label={label}
+        accent={accent}
+        custom={normalizeScreenColor(screen.color)}
+        onPick={(color) => {
+          if (color === null) {
+            onPatch({ color: undefined })
+          } else {
+            onPatch({ color })
+          }
+        }}
+      />
       <div className="screen-card-toolbar">
         <button
           type="button"
@@ -288,17 +573,34 @@ export function ScreenCard({
               <option value="__custom__">Custom…</option>
             </select>
             {resolutionChoice === '__custom__' && (
-              <input
-                value={resolution}
-                placeholder="3840x1080"
-                className={resolutionError ? 'is-invalid' : undefined}
-                aria-invalid={resolutionError ? true : undefined}
-                data-screen-field="resolution"
-                aria-label={`Custom resolution for ${label}`}
-                onChange={(event) => onPatch({ resolution: event.target.value })}
+              <CustomResolutionFields
+                label={label}
+                resolution={resolution}
+                invalid={Boolean(resolutionError)}
+                onCommit={(next) => onPatch({ resolution: next })}
               />
             )}
             {resolutionError && <span className="config-field-error">{resolutionError}</span>}
+          </label>
+          <label className="field">
+            <span>Type</span>
+            <select
+              aria-label={`Screen type for ${label}`}
+              data-screen-field="screen_type"
+              value={screen.screen_type ?? 'projection'}
+              onChange={(event) => {
+                const next = event.target.value as 'led' | 'projection' | 'display'
+                onPatch(
+                  next === 'led' && !screen.panel_resolution
+                    ? { screen_type: next, panel_resolution: '192x192' }
+                    : { screen_type: next },
+                )
+              }}
+            >
+              <option value="led">LED</option>
+              <option value="projection">Projection</option>
+              <option value="display">Display</option>
+            </select>
           </label>
           {perScreen && (
             <>

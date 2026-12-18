@@ -559,6 +559,33 @@ def test_framerate_cap() -> None:
     print("PASS  frame rates outside 1 to 240 are refused in plain English")
 
 
+def test_screen_color_round_trip_and_validation() -> None:
+    from modules.config import ConfigInvalidError
+
+    data = _valid_config()
+    data["screens"][0]["color"] = "#B77FD6"
+    with tempfile.TemporaryDirectory() as tmp:
+        show = Path(tmp)
+        save_config(show, data)
+        written = json.loads((show / "show_config.json").read_text(encoding="utf-8"))
+        assert written["screens"][0]["color"] == "#B77FD6", written["screens"][0]
+        assert "color" not in written["screens"][1]
+        load_config(show)
+    for bad in ("red", "#12345", "#1234567", 5):
+        bad_data = json.loads(json.dumps(data))
+        bad_data["screens"][0]["color"] = bad
+        try:
+            validate_config(bad_data)
+        except ConfigInvalidError as exc:
+            assert "color" in str(exc), exc
+        else:
+            raise AssertionError(f"color {bad!r} should be rejected")
+    ok = json.loads(json.dumps(data))
+    ok["screens"][0]["color"] = ""
+    validate_config(ok)
+    print("PASS  screen color round-trips and invalid colors are rejected")
+
+
 def main() -> None:
     test_next_token_increments_and_skips()
     test_next_token_refuses_bad_source()
@@ -578,6 +605,7 @@ def main() -> None:
     test_blank_name_is_a_warning_only()
     test_validate_route()
     test_framerate_cap()
+    test_screen_color_round_trip_and_validation()
     print("All screen editor tests passed.")
 
 

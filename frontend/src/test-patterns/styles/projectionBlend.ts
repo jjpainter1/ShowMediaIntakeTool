@@ -5,7 +5,7 @@ import { drawProjection } from './projection';
 
 export function drawProjectionBlend(ctx: Ctx2D, settings: PatternSettings, derived: Derived, fontFamily: string): void {
   // Step 1: Draw base projection
-  drawProjection(ctx, settings, derived, fontFamily);
+  drawProjection(ctx, settings, derived);
 
   // Step 2: Early return if no blend data
   if (!derived.blend) {

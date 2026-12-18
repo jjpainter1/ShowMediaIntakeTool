@@ -2,11 +2,13 @@ import type { ScreenExpectedSpecs, ShowConfigData } from './api'
 
 export type StrictnessLevel = 'strict' | 'warn' | 'info' | 'ignore'
 
-export type ConfigTab = 'info' | 'specs' | 'screens' | 'validation'
+export type ConfigTab = 'info' | 'specs' | 'screens' | 'test_patterns' | 'validation'
 
 export type FieldErrors = Record<string, string>
 
 const FILENAME_SAFE = /^[A-Za-z0-9_-]+$/
+// Show names may also contain spaces between words (checked after trimming).
+const SHOW_NAME_SAFE = /^[A-Za-z0-9_ -]+$/
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export const DEFAULT_FILENAME_TOKENS = ['screen', 'content', 'version', 'date'] as const
@@ -66,7 +68,7 @@ export const FILENAME_TOKEN_META: Record<
   },
   initials: {
     label: 'Artist initials',
-    hint: '2–3 letters per file — not validated against config',
+    hint: '2–3 letters per file, not validated against config',
     optional: true,
   },
   screen: {
@@ -101,6 +103,12 @@ export function conventionUsesShowToken(config: ShowConfigData): boolean {
 
 export function isFilenameSafe(value: string): boolean {
   return FILENAME_SAFE.test(value)
+}
+
+/** Show name rule: letters, digits, spaces, hyphens, underscores. Leading and trailing spaces are ignored. */
+export function isShowNameSafe(value: string): boolean {
+  const name = value.trim()
+  return name !== '' && SHOW_NAME_SAFE.test(name)
 }
 
 /** Same sentence as modules.config.windows_screen_folder_clash.
@@ -221,8 +229,8 @@ export function validateShowInfo(config: ShowConfigData): FieldErrors {
   const errors: FieldErrors = {}
   if (!config.show_name.trim()) {
     errors.show_name = 'Show name is required'
-  } else if (!isFilenameSafe(config.show_name)) {
-    errors.show_name = 'Only letters, digits, hyphens, and underscores'
+  } else if (!isShowNameSafe(config.show_name)) {
+    errors.show_name = 'Only letters, digits, spaces, hyphens, and underscores'
   }
   if (!config.show_date.trim()) {
     errors.show_date = 'Show date is required'
@@ -341,10 +349,19 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
     expected_codecs: [...config.expected_codecs],
     preferred_codecs: [...config.preferred_codecs],
     screens: config.screens.map((screen) => {
+      const rest = { ...screen }
+      delete rest.uid
+      delete rest.color
+      const color = typeof screen.color === 'string' ? screen.color.trim().toLowerCase() : ''
+      delete rest.name
+      delete rest.resolution
+      delete rest.expected_specs
       const row: ShowConfigData['screens'][number] = {
+        ...rest,
         id: screen.id.trim(),
         ...(screen.name?.trim() ? { name: screen.name.trim() } : {}),
         ...(screen.resolution?.trim() ? { resolution: screen.resolution.trim() } : {}),
+        ...(/^#[0-9a-f]{6}$/.test(color) ? { color } : {}),
       }
       if (perScreen && screen.expected_specs) {
         row.expected_specs = { ...screen.expected_specs }

@@ -2,9 +2,9 @@ import type { Ctx2D, PatternSettings, DrawOptions } from './types';
 import { derive } from './geometry';
 import { safeHexColor } from './palette';
 import { PATTERN_FONT_FAMILY } from './fonts';
-import { drawLedColor } from './styles/ledColor';
-import { drawLedGray } from './styles/ledGray';
-import { drawProjection } from './styles/projection';
+import { drawLedColor, drawLedColorPanelLabels } from './styles/ledColor';
+import { drawLedGray, drawLedGrayPanelLabels } from './styles/ledGray';
+import { drawProjection, drawProjectionEdgeLabels } from './styles/projection';
 import { drawProjectionBlend } from './styles/projectionBlend';
 import { computeInfoBlockLayout, drawInfoBlock } from './infoBlock';
 
@@ -45,13 +45,13 @@ export function drawPattern(ctx: Ctx2D, settings: PatternSettings, options?: Dra
     // 6. Draw the selected style
     switch (settings.style) {
       case 'led_color':
-        drawLedColor(ctx, settings, derived, fontFamily);
+        drawLedColor(ctx, settings, derived);
         break;
       case 'led_gray':
-        drawLedGray(ctx, settings, derived, fontFamily);
+        drawLedGray(ctx, settings, derived);
         break;
       case 'projection':
-        drawProjection(ctx, settings, derived, fontFamily);
+        drawProjection(ctx, settings, derived);
         break;
       case 'projection_blend':
         drawProjectionBlend(ctx, settings, derived, fontFamily);
@@ -62,6 +62,21 @@ export function drawPattern(ctx: Ctx2D, settings: PatternSettings, options?: Dra
     // Horizontal line BEFORE info block if not above_info_block
     if (settings.horizontalLine.enabled && !settings.horizontalLine.above_info_block) {
       drawHorizontalLine(ctx, settings, derived);
+    }
+
+    // Panel and edge labels sit on top of all geometry (grid, diagonals, circles,
+    // crosshair, blend zones and the horizontal line), but under the Info Block.
+    switch (settings.style) {
+      case 'led_color':
+        drawLedColorPanelLabels(ctx, settings, derived, fontFamily);
+        break;
+      case 'led_gray':
+        drawLedGrayPanelLabels(ctx, settings, derived, fontFamily);
+        break;
+      case 'projection':
+      case 'projection_blend':
+        drawProjectionEdgeLabels(ctx, settings, derived, fontFamily);
+        break;
     }
 
     // Info block

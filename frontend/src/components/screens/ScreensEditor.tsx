@@ -7,7 +7,7 @@ import { DeleteScreenModal } from './DeleteScreenModal'
 import { ExportTestPatternsFeedback } from './ExportTestPatternsControl'
 import { useTestPatternExport } from './useTestPatternExport'
 import { ScreenCard } from './ScreenCard'
-import { screenAccent, useFlipAnimation } from './screenMotion'
+import { screenAccentFor, useFlipAnimation } from './screenMotion'
 import { isSortedById, sortScreensById, type SortDirection } from './screenSort'
 import {
   dragCommitsMove,
@@ -214,6 +214,7 @@ export function ScreensEditor({
         id: result.token,
         name: '',
         resolution: '1920x1080',
+        screen_type: 'projection',
       }
       if (perScreen) {
         created.expected_specs = {
@@ -399,7 +400,7 @@ export function ScreensEditor({
           Define output screens. Ids must be unique, like SCR01.
           {perScreen
             ? ' Set framerate, color space, and color range on each screen.'
-            : ' Video specs are shared — configure them on the Expected Specs tab.'}
+            : ' Video specs are shared. Configure them on the Expected Specs tab.'}
           {' '}
           Drag a handle to reorder, use Up and Down, or Sort by Screen ID. Save the configuration when the list is right.
         </p>
@@ -488,7 +489,7 @@ export function ScreensEditor({
               perScreen={perScreen}
               fieldErrors={fieldErrors}
               fieldWarnings={fieldWarnings}
-              accent={screenAccent(screen.uid, index)}
+              accent={screenAccentFor(screen, index)}
               justMoved={
                 moved && screen.uid && moved.uids.includes(screen.uid)
                   ? moved.nonce % 2 === 0

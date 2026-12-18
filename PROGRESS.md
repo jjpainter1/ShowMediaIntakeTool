@@ -316,6 +316,12 @@ Wire backend spawn/cleanup inside Tauri (`tauri-plugin-shell` or Rust `std::proc
 - [ ] **Hide launcher terminal window** — hidden PowerShell + error dialogs (see Planned updates §3)
 - [ ] **Dashboard Explorer on top** — foreground Explorer when opening paths from dashboard (see Planned updates §4)
 
+### Test Pattern Generator - PR 3: Config → Test Patterns tab (2026-12-18)
+
+- Added the full **Test Patterns** tab in `ConfigView.tsx` (`frontend/src/components/testPatterns/`: `TestPatternsTab.tsx`, `PatternPreview.tsx`, `PatternControlGroups.tsx`, `useTestPatternCheck.ts`, `testPatternState.ts`) with debounced `POST /api/test-patterns/check` validation, live true-aspect-ratio Canvas preview (retaining the last valid preview on error, noting shrunk info blocks, and refusing over-limit canvases), show-wide **Defaults for all screens**, per-group **Use show defaults** switches, master **Info block** toggle, **Horizontal line** controls (including above/below info block layering), Blend layout + **Set resolution from blend layout**, and per-screen (`⤓`) + **Export all** buttons.
+- Fixed `buildConfigPayload` in `frontend/src/lib/configValidation.ts` to preserve `screen_type`, `panel_resolution`, `blend`, and `test_pattern` on save (while stripping client-only `uid`).
+- Added 16 Vitest tests in `frontend/src/components/testPatterns/testPatternsTab.test.ts` (118/118 frontend tests passing).
+
 ### Test Pattern Generator - PR 2: Canvas renderer and PNG export (2026-12-18)
 
 - Built the self-contained HTML5 Canvas renderer in `frontend/src/test-patterns/` (ESLint `no-restricted-imports` isolation enforced) for all 4 styles, bundled Inter variable font (OFL 1.1), Web Worker (`render.worker.ts`), master Info Block toggle, horizontal line (above/below info block), and Vitest conformance tests against `docs/specs/fixtures/test_pattern_cases.json`.

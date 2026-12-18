@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { pickFolder } from '../lib/folderPicker'
-import { isFilenameSafe, isValidDate } from '../lib/configValidation'
+import { isShowNameSafe, isValidDate } from '../lib/configValidation'
 import { buildShowFolderName, todayIsoDate } from '../lib/showFolder'
 import { ShowDateField } from './ShowDateField'
 import { Modal } from './Modal'
@@ -47,8 +47,8 @@ export function NewShowModal({
     if (!trimmedName) {
       setNameError('Show name is required')
       valid = false
-    } else if (!isFilenameSafe(trimmedName)) {
-      setNameError('Only letters, digits, hyphens, and underscores')
+    } else if (!isShowNameSafe(trimmedName)) {
+      setNameError('Only letters, digits, spaces, hyphens, and underscores')
       valid = false
     } else {
       setNameError(null)

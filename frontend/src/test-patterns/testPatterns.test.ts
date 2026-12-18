@@ -5,6 +5,7 @@ import { drawPattern } from './draw'
 import {
   blendCanvas,
   blendZones,
+  centeredGrid,
   derive,
   formatPanelLabel,
   formatRowLetter,
@@ -15,6 +16,7 @@ import {
 import { computeInfoBlockLayout } from './infoBlock'
 import { LimitError, checkCanvasLimits } from './limits'
 import { ledPanelColor, safeHexColor } from './palette'
+import { DEFAULT_INFO_SETTINGS } from '../components/testPatterns/testPatternState'
 import { renderPngBlob, settingsKey } from './render'
 import type { Ctx2D, PatternSettings, PatternStyle, TextMeasurer } from './types'
 
@@ -126,6 +128,8 @@ function createMockCtx(width: number, height: number): { ctx: Ctx2D; ops: Record
       ops.push({ op: 'fillRect', fillStyle, args: [x, y, w, h] }),
     fillText: (text: string, x: number, y: number) =>
       ops.push({ op: 'fillText', fillStyle, text, args: [x, y] }),
+    strokeText: (text: string, x: number, y: number) =>
+      ops.push({ op: 'strokeText', strokeStyle, text, args: [x, y] }),
     measureText: (text: string) => ({ width: text.length * 10 }),
   }
   return { ctx: mock as unknown as Ctx2D, ops }
@@ -275,6 +279,17 @@ describe('geometry helpers', () => {
     expect(formatRowLetter(25)).toBe('Z')
     expect(formatRowLetter(26)).toBe('AA')
     expect(formatRowLetter(27)).toBe('AB')
+  })
+
+  it('centers an overscan blend raster on the screen (8640x1080, 5 x 1920, overlap 200 = 8800)', () => {
+    const layout = { cols: 5, rows: 1, displayW: 1920, displayH: 1080, overlapX: 200, overlapY: 0 }
+    expect(blendCanvas(layout)).toEqual({ width: 8800, height: 1080 })
+    const zones = blendZones(layout, 8640, 1080)
+    expect(zones.vertical.map((z) => z.x)).toEqual([1640, 3360, 5080, 6800])
+    expect(zones.projectors.map((p) => p.x)).toEqual([-80, 1640, 3360, 5080, 6800])
+    // exact fit is unchanged
+    const fit = blendZones({ ...layout, overlapX: 240 }, 8640, 1080)
+    expect(fit.projectors.map((p) => p.x)).toEqual([0, 1680, 3360, 5040, 6720])
   })
 
   it('snaps whole-pixel line coordinates (half-pixel offset for odd widths)', () => {
@@ -475,5 +490,84 @@ describe('settingsKey', () => {
     const d = makeSettings()
     d.horizontalLine.above_info_block = true
     expect(settingsKey(d)).not.toBe(settingsKey(a))
+  })
+})
+
+describe('centered projection grid', () => {
+  it('is mirror-symmetrical around the center for 3640 x 1080 with 120 px squares', () => {
+    const width = 3640
+    const grid = centeredGrid(width, 120)
+    expect(grid.lines).toContain(1820)
+    for (const x of grid.lines) {
+      const mirrored = grid.lines.some((other) => Math.abs(other - (width - x)) < 1e-6)
+      expect(mirrored).toBe(true)
+    }
+    // Partial edge cells are 20 px on both sides.
+    expect(grid.cells[0].end - grid.cells[0].start).toBeCloseTo(20)
+    const last = grid.cells[grid.cells.length - 1]
+    expect(last.end - last.start).toBeCloseTo(20)
+  })
+
+  it('leaves 1920 x 1080 unchanged (lines every 120 px from 0)', () => {
+    const grid = centeredGrid(1920, 120)
+    expect(grid.lines[0]).toBeCloseTo(120)
+    expect(grid.lines).toHaveLength(15)
+    expect(grid.cells[0].end - grid.cells[0].start).toBeCloseTo(120)
+  })
+})
+
+describe('custom Project Name', () => {
+  const measure: TextMeasurer = (text) => text.length * 10
+  it('draws the resolved project name line (custom override comes resolved from the backend)', () => {
+    const settings = makeSettings()
+    settings.info.lines = { ...settings.info.lines, project_name: 'GALA NIGHT' }
+    const layout = computeInfoBlockLayout(settings, measure)
+    const line = layout?.lines.find((l) => l.key === 'project_name')
+    expect(line?.text).toBe('GALA NIGHT')
+  })
+
+  it('defaults the override to blank so the show name is used', () => {
+    expect(DEFAULT_INFO_SETTINGS.project_name_override).toBe('')
+  })
+
+  it('round 6: draws panel and edge labels after all geometry and the horizontal line, before the info block', () => {
+    const styles: PatternStyle[] = ['led_color', 'led_gray', 'projection', 'projection_blend']
+    for (const style of styles) {
+      const s = makeSettings({
+        style,
+        width: style === 'projection_blend' ? 3640 : 1920,
+        height: 1080,
+        blend:
+          style === 'projection_blend'
+            ? { cols: 2, rows: 1, displayW: 1920, displayH: 1080, overlapX: 200, overlapY: 0 }
+            : null,
+        horizontalLine: {
+          enabled: true,
+          color: '#00ff00',
+          thickness_px: 6,
+          y_percent: 50,
+          above_info_block: false,
+        },
+      })
+      const { ctx, ops } = createMockCtx(s.width, s.height)
+      drawPattern(ctx, s)
+      const isLed = style === 'led_color' || style === 'led_gray'
+      const labelIdx = ops
+        .map((o, i) => ({ o, i }))
+        .filter(({ o }) => o.op === 'fillText' && (isLed ? /^C\d+/.test(o.text ?? '') : /^(1|A)$/.test(o.text ?? '')))
+        .map(({ i }) => i)
+      expect(labelIdx.length).toBeGreaterThan(0)
+      const firstLabel = Math.min(...labelIdx)
+      const lastArc = ops.map((o) => o.op).lastIndexOf('arc')
+      const hLineIdx = ops.findIndex((o) => o.op === 'fillRect' && o.fillStyle === '#00ff00')
+      const infoTextIdx = ops.findIndex((o) => o.op === 'fillText' && o.text === 'SCR01')
+      expect(firstLabel).toBeGreaterThan(lastArc)
+      expect(firstLabel).toBeGreaterThan(hLineIdx)
+      expect(infoTextIdx).toBeGreaterThan(Math.max(...labelIdx))
+      if (style === 'projection_blend') {
+        const badgeIdx = ops.findIndex((o) => o.op === 'fillText' && o.text === 'P1')
+        expect(firstLabel).toBeGreaterThan(badgeIdx)
+      }
+    }
   })
 })

@@ -89,7 +89,7 @@ function ConfigNotesBanner({
 
 function daysLabel(days: number | null): string {
   if (days === null) {
-    return '—'
+    return '-'
   }
   if (days < 0) {
     const n = Math.abs(days)
@@ -178,7 +178,7 @@ export function DashboardView({
     setDeliveryModalOpen(true)
   }
 
-  const showDate = snapshot?.show_date ?? '—'
+  const showDate = snapshot?.show_date ?? '-'
 
   return (
     <div className="dashboard">

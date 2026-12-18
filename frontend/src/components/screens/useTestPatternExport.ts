@@ -39,9 +39,10 @@ export function useTestPatternExport({
   const [running, setRunning] = useState(false)
   const [progressLabel, setProgressLabel] = useState<string | null>(null)
   const [pendingFiles, setPendingFiles] = useState<string[] | null>(null)
+  const [pendingScreenIds, setPendingScreenIds] = useState<string[] | undefined>(undefined)
   const [feedback, setFeedback] = useState<ExportFeedback | null>(null)
 
-  async function executeWithMode(onExists: TestPatternOnExists) {
+  async function executeWithMode(onExists: TestPatternOnExists, screenIds?: string[]) {
     if (!showPath) return
     setRunning(true)
     setFeedback(null)
@@ -53,11 +54,13 @@ export function useTestPatternExport({
         show_name: showName ?? '',
         screens,
         test_patterns: testPatterns,
+        ...(screenIds && screenIds.length > 0 ? { screen_ids: screenIds } : {}),
         on_exists: onExists,
       })
 
       if (plan.needs_decision) {
         setPendingFiles(plan.existing_files)
+        setPendingScreenIds(screenIds)
         return
       }
 
@@ -135,16 +138,25 @@ export function useTestPatternExport({
   }
 
   function startExport() {
+    setPendingScreenIds(undefined)
     void executeWithMode('ask')
   }
 
+  function exportScreens(screenIds: string[]) {
+    setPendingScreenIds(screenIds)
+    void executeWithMode('ask', screenIds)
+  }
+
   function confirmDecision(mode: 'replace' | 'skip') {
+    const ids = pendingScreenIds
     setPendingFiles(null)
-    void executeWithMode(mode)
+    setPendingScreenIds(undefined)
+    void executeWithMode(mode, ids)
   }
 
   function cancelDecision() {
     setPendingFiles(null)
+    setPendingScreenIds(undefined)
   }
 
   function clearFeedback() {
@@ -157,6 +169,7 @@ export function useTestPatternExport({
     pendingFiles,
     feedback,
     startExport,
+    exportScreens,
     confirmDecision,
     cancelDecision,
     clearFeedback,

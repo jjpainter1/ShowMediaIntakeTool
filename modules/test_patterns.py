@@ -31,13 +31,13 @@ STYLES = ("led_color", "led_gray", "projection", "projection_blend")
 LED_STYLES = ("led_color", "led_gray")
 
 STYLE_LABELS = {
-    "led_color": "LED",
-    "led_gray": "LED gray",
+    "led_color": "LED Color",
+    "led_gray": "LED Gray",
     "projection": "Projection",
-    "projection_blend": "Blended projection",
+    "projection_blend": "Blended Projection",
 }
 
-DEFAULT_SCREEN_TYPE = "display"
+DEFAULT_SCREEN_TYPE = "projection"
 DEFAULT_PANEL_RESOLUTION = "192x192"
 
 OUTPUT_FOLDER_PARTS = ("Media", "_REFERENCE", "TestPatterns")
@@ -47,6 +47,7 @@ DEFAULTS: dict = {
     "info": {
         "enabled": True,
         "project_name": True,
+        "project_name_override": "",
         "screen_id": True,
         "display_name": True,
         "resolution": True,
@@ -89,6 +90,8 @@ GROUPS = ("info", "layers", "projection", "led_gray", "horizontal_line")
 _COLOR_RE = re.compile(r"\A#[0-9A-Fa-f]{6}\Z")
 _SIZE_RE = re.compile(r"\A(\d+)x(\d+)\Z")
 _FILENAME_SAFE_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+# Show names may contain spaces; they are fine in PNG file names on Windows and Linux.
+_SHOW_NAME_FILE_RE = re.compile(r"\A[A-Za-z0-9_ -]+\Z")
 _DISPLAY_NAME_RE = re.compile(r"\A[A-Za-z0-9 _.()&-]+\Z")
 
 
@@ -183,6 +186,15 @@ def _int_range(low: int, high: int | None, message: str):
     return check
 
 
+PROJECT_NAME_OVERRIDE_MAX = 120
+
+
+def _check_project_name_override(value: object, label: str) -> str | None:
+    if isinstance(value, str) and len(value.strip()) <= PROJECT_NAME_OVERRIDE_MAX:
+        return None
+    return f"{label} has to be text of {PROJECT_NAME_OVERRIDE_MAX} characters or fewer."
+
+
 def _check_size_percent(value: object, label: str) -> str | None:
     if _is_number(value) and 50 <= value <= 200:  # type: ignore[operator]
         return None
@@ -217,6 +229,7 @@ def _schema(canvas_height: int | None) -> dict:
         "info": {
             "enabled": ("Info block", _check_bool),
             "project_name": ("Project name line", _check_bool),
+            "project_name_override": ("Project Name", _check_project_name_override),
             "screen_id": ("Screen ID line", _check_bool),
             "display_name": ("Display name line", _check_bool),
             "resolution": ("Resolution line", _check_bool),
@@ -260,6 +273,8 @@ def _normalize_value(key: str, value: object) -> object:
         return int(value)
     if (key == "color" or key.endswith("_color")) and isinstance(value, str):
         return value.lower()
+    if key == "project_name_override" and isinstance(value, str):
+        return value.strip()
     return value
 
 
@@ -408,19 +423,56 @@ def blend_canvas(layout: dict) -> tuple[int, int]:
     return width, height
 
 
-def blend_zones(layout: dict) -> dict:
-    """Overlap bands and projector rectangles for a parsed blend layout."""
+def blend_offsets(layout: dict, screen_w: int | None, screen_h: int | None) -> tuple[int, int]:
+    """Offset of the blend raster on the screen canvas.
+
+    When the blend raster is larger than the screen (overscan), the raster is
+    centered on the screen, so the offset is negative. Otherwise it is 0.
+    """
+    bw, bh = blend_canvas(layout)
+    ox = -((bw - screen_w) // 2) if screen_w is not None and bw > screen_w else 0
+    oy = -((bh - screen_h) // 2) if screen_h is not None and bh > screen_h else 0
+    return ox, oy
+
+
+def blend_overscan_note(layout: dict, screen_w: int, screen_h: int, label: str) -> str | None:
+    """Informational note when the blend raster is larger than the screen."""
+    bw, bh = blend_canvas(layout)
+    if bw < screen_w or bh < screen_h or (bw == screen_w and bh == screen_h):
+        return None
+    parts = []
+    if bw > screen_w:
+        left = (bw - screen_w) // 2
+        right = bw - screen_w - left
+        parts.append(f"{left} px overscan per side" if left == right else f"{left} px overscan left, {right} px right")
+    if bh > screen_h:
+        top = (bh - screen_h) // 2
+        bottom = bh - screen_h - top
+        parts.append(f"{top} px overscan top and bottom" if top == bottom else f"{top} px overscan top, {bottom} px bottom")
+    return (
+        f"Blend raster is {bw} x {bh}, centered on {screen_w} x {screen_h} "
+        f"({'; '.join(parts)})."
+    )
+
+
+def blend_zones(layout: dict, screen_w: int | None = None, screen_h: int | None = None) -> dict:
+    """Overlap bands and projector rectangles for a parsed blend layout.
+
+    Coordinates are in screen pixels. When the blend raster is larger than the
+    screen, the layout is centered, so outer projectors can start at negative x/y.
+    """
     cols, rows = layout["cols"], layout["rows"]
     dw, dh = layout["display_w"], layout["display_h"]
     ox, oy = layout["overlap_x"], layout["overlap_y"]
     width, height = blend_canvas(layout)
+    off_x, off_y = blend_offsets(layout, screen_w, screen_h)
     step_x, step_y = dw - ox, dh - oy
     vertical = [
-        {"x": c * step_x, "width": ox, "y": 0, "height": height}
+        {"x": off_x + c * step_x, "width": ox, "y": off_y, "height": height}
         for c in range(1, cols) if ox > 0
     ]
     horizontal = [
-        {"y": r * step_y, "height": oy, "x": 0, "width": width}
+        {"y": off_y + r * step_y, "height": oy, "x": off_x, "width": width}
         for r in range(1, rows) if oy > 0
     ]
     projectors = []
@@ -428,7 +480,7 @@ def blend_zones(layout: dict) -> dict:
         for c in range(cols):
             projectors.append({
                 "label": f"P{len(projectors) + 1}",
-                "x": c * step_x, "y": r * step_y, "width": dw, "height": dh,
+                "x": off_x + c * step_x, "y": off_y + r * step_y, "width": dw, "height": dh,
             })
     return {"vertical": vertical, "horizontal": horizontal, "projectors": projectors}
 
@@ -465,8 +517,9 @@ def pattern_filename(screen_id: object, show_name: object, width: int, height: i
     """``<ScreenID>_<ShowName>_TestPattern_<W>x<H>.png``, or None if a part is unsafe."""
     if not (isinstance(screen_id, str) and _FILENAME_SAFE_RE.match(screen_id)):
         return None
-    if not (isinstance(show_name, str) and _FILENAME_SAFE_RE.match(show_name)):
+    if not (isinstance(show_name, str) and show_name.strip() and _SHOW_NAME_FILE_RE.match(show_name.strip())):
         return None
+    show_name = show_name.strip()
     return f"{screen_id}_{show_name}_TestPattern_{width}x{height}.png"
 
 
@@ -503,7 +556,7 @@ def _read_screen(screen: dict, *, strict: bool, where: str, label: str) -> _Scre
             bad(
                 "screen_type",
                 "Screen type has to be LED, Projection or Display.",
-                f'{where}.screen_type "{_shown(value)}" was not recognised; using display.',
+                f'{where}.screen_type "{_shown(value)}" was not recognised; using projection.',
             )
 
     if screen.get("panel_resolution") is not None:
@@ -538,7 +591,7 @@ def _read_screen(screen: dict, *, strict: bool, where: str, label: str) -> _Scre
                 else:
                     bad(
                         "test_pattern",
-                        "Pattern style has to be LED colour, LED gray, Projection or Blended projection.",
+                        "Pattern style has to be LED Color, LED Gray, Projection or Blended Projection.",
                         f'{where}.test_pattern.style "{_shown(style)}" was not recognised; using the default style.',
                     )
             if tp.get("overrides") is not None:
@@ -601,9 +654,9 @@ def resolve_screen(
         blend_problems, layout = _blend_problems(read.blend_raw, label)
         errors.extend(("blend", message) for message in blend_problems)
         if style != "projection_blend":
-            errors.append(("blend", f"A blend layout only works with the Blended projection style ({label})."))
+            errors.append(("blend", f"A blend layout only works with the Blended Projection style ({label})."))
     elif style == "projection_blend":
-        errors.append(("blend", f"Blended projection needs a blend layout for {label}."))
+        errors.append(("blend", f"Blended Projection needs a blend layout for {label}."))
     settings["blend"] = copy.deepcopy(read.blend_raw) if isinstance(read.blend_raw, dict) else None
 
     derived: dict = {}
@@ -619,11 +672,16 @@ def resolve_screen(
         canvas = {"width": width, "height": height}
         if layout is not None and style == "projection_blend":
             bw, bh = blend_canvas(layout)
-            if (bw, bh) != (width, height):
+            if bw < width or bh < height:
                 errors.append((
                     "blend",
-                    f"The blend layout makes a {bw}x{bh} canvas, but {label} is set to {width}x{height}.",
+                    f"The blend layout makes a {bw}x{bh} canvas, which can't cover {label} at {width}x{height}. "
+                    "Add projectors or reduce the overlap.",
                 ))
+            else:
+                note = blend_overscan_note(layout, width, height, label)
+                if note:
+                    warnings.append(note)
 
         if style in LED_STYLES:
             pw, ph = read.panel
@@ -653,14 +711,16 @@ def resolve_screen(
                 "displays": {"cols": layout["cols"], "rows": layout["rows"]},
                 "display_resolution": f"{layout['display_w']}x{layout['display_h']}",
                 "overlap": {"x": layout["overlap_x"], "y": layout["overlap_y"]},
-                "zones": blend_zones(layout),
+                "zones": blend_zones(layout, width, height),
             }
 
         derived["ratio"] = round(width / height, 2)
         day = (today or date.today()).isoformat()
         name = screen.get("name")
         lines = {
-            "project_name": str(show_name or "").upper(),
+            "project_name": (
+                str(settings["info"].get("project_name_override") or "").strip() or str(show_name or "")
+            ).upper(),
             "screen_id": str(screen.get("id") or ""),
             "display_name": name.strip() if isinstance(name, str) else "",
             "resolution": f"{width} × {height} px",
@@ -861,7 +921,7 @@ def check(body: dict) -> dict:
             and result["filename"] is None
             and isinstance(show_name, str)
             and show_name
-            and not _FILENAME_SAFE_RE.match(show_name)
+            and not _SHOW_NAME_FILE_RE.match(show_name.strip())
         ):
             warnings.append(ScreenIssue(
                 index,

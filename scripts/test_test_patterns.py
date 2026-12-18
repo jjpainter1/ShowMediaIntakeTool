@@ -174,12 +174,27 @@ def test_lines_and_names() -> None:
         "resolution": "2688 × 1152 px",
         "count": "Panels: 14 × 6 (192 × 192 px)",
         "ratio": "Ratio: 2.33 : 1",
-        "generated": "Generated 2026-12-18 · LED",
+        "generated": "Generated 2026-12-18 · LED Color",
     }, lines
     assert tp.pattern_filename("SCR01", "Demo", 10, 20) == "SCR01_Demo_TestPattern_10x20.png"
     for bad in ("../x", "a/b", "a\\\\b", "C:", "CON.", "", "a b", None, "a\x00"):
         assert tp.pattern_filename(bad, "Demo", 10, 20) is None, bad
+    for bad in ("../x", "a/b", "a\\b", "C:", "CON.", "", "   ", None, "a\x00"):
         assert tp.pattern_filename("SCR01", bad, 10, 20) is None, bad
+    # Show names may contain spaces.
+    assert tp.pattern_filename("SCR01", "Demo Show", 10, 20) == "SCR01_Demo Show_TestPattern_10x20.png"
+    from modules.config import ConfigInvalidError, _require_show_name_safe
+    _require_show_name_safe("Demo Show 2026")
+    _require_show_name_safe("  Demo Show  ")
+    for bad in ("   ", "Demo/Show", "Demo.Show"):
+        try:
+            _require_show_name_safe(bad)
+        except ConfigInvalidError:
+            pass
+        else:
+            raise AssertionError(f"show_name {bad!r} should be rejected")
+    from modules.setup import show_folder_name
+    assert show_folder_name("Demo Show", "2026-12-18") == "Demo Show_20261218"
     assert tp.OUTPUT_FOLDER == "Media\\_REFERENCE\\TestPatterns"
     print("PASS  info block text, file names, and the output folder")
 
@@ -235,11 +250,11 @@ def test_validation_messages() -> None:
         (dict(led, resolution="1920x1080", panel_resolution="1x1"),
          "That would be 2,073,600 panels. Check the panel size."),
         (dict(led, test_pattern={"style": "sparkle"}),
-         "Pattern style has to be LED colour, LED gray, Projection or Blended projection."),
-        (dict(led, test_pattern={"style": "projection_blend"}), "Blended projection needs a blend layout for SCR01."),
+         "Pattern style has to be LED Color, LED Gray, Projection or Blended Projection."),
+        (dict(led, test_pattern={"style": "projection_blend"}), "Blended Projection needs a blend layout for SCR01."),
         (dict(led, test_pattern={"style": "projection"},
              blend={"displays": {"cols": 2, "rows": 1}, "display_resolution": "1920x1080"}),
-         "A blend layout only works with the Blended projection style (SCR01)."),
+         "A blend layout only works with the Blended Projection style (SCR01)."),
     ]
     for screen, expected in cases:
         errors = screen_errors(screen)
@@ -261,8 +276,30 @@ def test_validation_messages() -> None:
     for layout, expected in blend_cases:
         errors = screen_errors(dict(b, blend=layout))
         assert expected in errors, (layout, errors)
-    mismatch = screen_errors(dict(b, resolution="3600x1080"))
-    assert mismatch == ["The blend layout makes a 3640x1080 canvas, but SCR03 is set to 3600x1080."], mismatch
+    mismatch = screen_errors(dict(b, resolution="3840x1080"))
+    assert mismatch == [
+        "The blend layout makes a 3640x1080 canvas, which can't cover SCR03 at 3840x1080. "
+        "Add projectors or reduce the overlap."
+    ], mismatch
+    # A blend raster larger than the screen (overscan) is valid and centered.
+    wide = {
+        "id": "SCR02", "name": "Wide", "resolution": "8640x1080", "screen_type": "projection",
+        "blend": {"displays": {"cols": 5, "rows": 1}, "display_resolution": "1920x1080", "overlap": {"x": 200, "y": 0}},
+    }
+    over = tp.resolve_screen(wide, None, "Demo")
+    assert over["errors"] == [], over["errors"]
+    assert over["canvas"] == {"width": 8640, "height": 1080}, over["canvas"]
+    assert over["warnings"] == ["Blend raster is 8800 x 1080, centered on 8640 x 1080 (80 px overscan per side)."], over["warnings"]
+    zones = over["derived"]["blend"]["zones"]
+    assert [z["x"] for z in zones["vertical"]] == [1640, 3360, 5080, 6800], zones["vertical"]
+    assert [p["x"] for p in zones["projectors"]] == [-80, 1640, 3360, 5080, 6800], zones["projectors"]
+    short = tp.resolve_screen(dict(wide, blend=dict(wide["blend"], displays={"cols": 4, "rows": 1}, overlap={"x": 0, "y": 0})), None, "Demo")
+    assert [e["message"] for e in short["errors"]] == [
+        "The blend layout makes a 7680x1080 canvas, which can't cover SCR02 at 8640x1080. "
+        "Add projectors or reduce the overlap."
+    ], short["errors"]
+    fit = tp.resolve_screen(dict(wide, blend=dict(wide["blend"], overlap={"x": 240, "y": 0})), None, "Demo")
+    assert fit["errors"] == [] and not any("overscan" in w for w in fit["warnings"]), fit
 
     def override(group: dict) -> dict:
         return dict(led, test_pattern={"overrides": group})
@@ -363,7 +400,7 @@ def test_backward_compatibility_and_round_trip() -> None:
     before = (root / "show_config.json").read_bytes()
     config = load_config(root)
     assert config.schema_version == 2
-    assert config.screens[0].screen_type == "display"
+    assert config.screens[0].screen_type == "projection"
     assert config.screens[0].panel_resolution == "192x192"
     assert config.screens[0].blend is None and config.screens[0].test_pattern is None
     assert config.test_patterns is None
@@ -400,11 +437,11 @@ def test_load_is_permissive() -> None:
     ])
     data["test_patterns"] = {"projection": {"square_px": 9999}, "horizontal_line": {"color": "#12"}}
     config = load_config(write_show(data))
-    assert config.screens[0].screen_type == "display"
+    assert config.screens[0].screen_type == "projection"
     assert config.screens[0].panel_resolution == "192x192"
     assert config.screens[1].screen_type == "led"
     notes = config.load_notes
-    assert 'screens[0].screen_type "ledd" was not recognised; using display.' in notes, notes
+    assert 'screens[0].screen_type "ledd" was not recognised; using projection.' in notes, notes
     assert 'screens[0].panel_resolution "nope" was not recognised; using 192x192.' in notes, notes
     assert any(n.startswith("test_patterns.projection.square_px") for n in notes), notes
     assert any("horizontal_line.color" in n for n in notes), notes
@@ -488,7 +525,7 @@ def test_check_api() -> None:
     import subprocess
     import time
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         local = Path(tmp)
         port = _free_port()
         env = os.environ.copy()
@@ -552,6 +589,9 @@ def test_check_api() -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
     print("PASS  POST /api/test-patterns/check needs the token and answers in plain English")
 
 
@@ -678,7 +718,7 @@ def test_plan_and_export_api() -> None:
     import subprocess
     import time
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         local = Path(tmp) / "local"
         local.mkdir()
         show_root = write_show(base_config([
@@ -793,7 +833,52 @@ def test_plan_and_export_api() -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
     print("PASS  POST /api/test-patterns/plan and PUT /items/{index} enforce auth, PNG checks, and plain overwrite")
+
+
+def test_project_name_override() -> None:
+    screen = {"id": "SCR01", "name": "House Left", "resolution": "1920x1080"}
+    custom = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "  Gala Night  "}}}),
+        None,
+        "DemoShowTemplate",
+    )
+    assert custom["lines"]["project_name"] == "GALA NIGHT", custom["lines"]
+    assert custom["settings"]["info"]["project_name_override"] == "Gala Night", custom["settings"]["info"]
+    assert custom["errors"] == [], custom["errors"]
+
+    from_show = tp.resolve_screen(screen, {"info": {"project_name_override": "Tour 2027"}}, "DemoShowTemplate")
+    assert from_show["lines"]["project_name"] == "TOUR 2027", from_show["lines"]
+
+    blank = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "   "}}}),
+        {"info": {"project_name_override": "Tour 2027"}},
+        "DemoShowTemplate",
+    )
+    assert blank["lines"]["project_name"] == "DEMOSHOWTEMPLATE", blank["lines"]
+
+    plain = tp.resolve_screen(screen, None, "DemoShowTemplate")
+    assert plain["lines"]["project_name"] == "DEMOSHOWTEMPLATE", plain["lines"]
+    assert plain["settings"]["info"]["project_name_override"] == ""
+
+    too_long = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "x" * 121}}}),
+        None,
+        "DemoShowTemplate",
+        strict=True,
+    )
+    assert any("Project Name" in e["message"] for e in too_long["errors"]), too_long["errors"]
+    not_text = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": 5}}}),
+        None,
+        "DemoShowTemplate",
+        strict=True,
+    )
+    assert any("Project Name" in e["message"] for e in not_text["errors"]), not_text["errors"]
+    print("PASS  custom Project Name override, blank falls back to the show name")
 
 
 def main() -> None:
@@ -801,6 +886,7 @@ def main() -> None:
     test_default_styles()
     test_fixtures()
     test_lines_and_names()
+    test_project_name_override()
     test_display_names()
     test_validation_messages()
     test_limits_do_not_block_save()

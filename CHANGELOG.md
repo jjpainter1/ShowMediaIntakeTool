@@ -4,6 +4,13 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## Unreleased
 
+### Test patterns (PR 3: Config → Test Patterns tab)
+
+- Added the **Test Patterns** tab inside **Edit Config** (between Screens and Validation) with a live true-aspect-ratio Canvas preview, show-wide **Defaults for all screens** editor, and per-screen override controls with **Use show defaults** switches.
+- Added full GUI controls for all four styles (`LED colour`, `LED gray`, `Projection`, `Blended projection`), screen type and non-square LED panel size (`W × H`), blended projection layout with **Set resolution from blend layout**, master **Info block** toggle (`info.enabled`) + line toggles + size slider, **Layers**, **Horizontal line** (color + quick swatches, thickness, vertical position %, and **Below info block** / **On top of info block** layering), and style-specific options.
+- Added per-screen export (`⤓`) alongside **Export all**, sharing the overwrite confirmation modal (Replace / Skip existing / Cancel) and result banner with **Open folder**.
+- Updated `buildConfigPayload` so top-level `test_patterns` and per-screen `screen_type`, `panel_resolution`, `blend`, and `test_pattern` persist cleanly when saving `show_config.json`.
+
 ### Test patterns (PR 2: Canvas renderer and PNG export)
 
 - Added the self-contained HTML5 Canvas renderer in `frontend/src/test-patterns/` (enforced by ESLint `no-restricted-imports`) supporting all four styles: LED colour panels, LED gray checker, Projection, and Blended projection, plus the master Info Block toggle and horizontal alignment line (above or below the info block).

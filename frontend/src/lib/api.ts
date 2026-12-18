@@ -754,6 +754,8 @@ export type PatternInfoSettings = {
   /** Master switch for the whole info block. */
   enabled?: boolean
   project_name?: boolean
+  /** Custom project name line. Blank or missing uses the show name. */
+  project_name_override?: string
   screen_id?: boolean
   display_name?: boolean
   resolution?: boolean
@@ -834,6 +836,8 @@ export type ShowConfigData = {
     panel_resolution?: string
     blend?: BlendLayout
     test_pattern?: ScreenTestPattern
+    /** Optional manual accent color, #RRGGBB. Omitted means the automatic palette color. */
+    color?: string
   }[]
   test_patterns?: TestPatternSettings
   validation_strictness: Record<string, string>

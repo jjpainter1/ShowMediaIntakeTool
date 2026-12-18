@@ -13,9 +13,9 @@ This allows the folder to be lifted directly into a standalone web page or tool 
 
 ## Public API
 
-- `drawPattern(ctx, settings, options?)` — draws any of the four styles onto a 2D canvas context
-- `renderPreview(canvas, settings, maxW, maxH)` — draws a scaled live preview
-- `renderPngBlob(settings)` — renders a full-resolution PNG `Blob` (throws `LimitError` above limits)
-- `settingsKey(settings)` — stable cache key for previews and thumbnails
-- `derive(settings)` — pure geometry derivation (cross-checked against `docs/specs/fixtures/test_pattern_cases.json`)
-- `loadPatternFonts()` — loads the bundled Inter variable font (falls back to `sans-serif`)
+- `drawPattern(ctx, settings, options?)`: draws any of the four styles onto a 2D canvas context
+- `renderPreview(canvas, settings, maxW, maxH)`: draws a scaled live preview
+- `renderPngBlob(settings)`: renders a full-resolution PNG `Blob` (throws `LimitError` above limits)
+- `settingsKey(settings)`: stable cache key for previews and thumbnails
+- `derive(settings)`: pure geometry derivation (cross-checked against `docs/specs/fixtures/test_pattern_cases.json`)
+- `loadPatternFonts()`: loads the bundled Inter variable font (falls back to `sans-serif`)

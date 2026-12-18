@@ -316,6 +316,12 @@ Wire backend spawn/cleanup inside Tauri (`tauri-plugin-shell` or Rust `std::proc
 - [ ] **Hide launcher terminal window** — hidden PowerShell + error dialogs (see Planned updates §3)
 - [ ] **Dashboard Explorer on top** — foreground Explorer when opening paths from dashboard (see Planned updates §4)
 
+### Test Pattern Generator - PR 2: Canvas renderer and PNG export (2026-12-18)
+
+- Built the self-contained HTML5 Canvas renderer in `frontend/src/test-patterns/` (ESLint `no-restricted-imports` isolation enforced) for all 4 styles, bundled Inter variable font (OFL 1.1), Web Worker (`render.worker.ts`), master Info Block toggle, horizontal line (above/below info block), and Vitest conformance tests against `docs/specs/fixtures/test_pattern_cases.json`.
+- Added `backend/test_pattern_store.py`, `modules/test_pattern_export.py`, and `POST /api/test-patterns/plan` + `PUT /api/test-patterns/plan/{plan_id}/items/{index}` in `backend/routes/test_patterns.py` with stdlib PNG header/IHDR/IEND validation, path-traversal/symlink checks, and atomic plain overwrite (no `_replaced` folder).
+- Added minimal **Export test patterns** button on Config → Screens with overwrite confirmation modal, progress, over-limit refusal, and **Open folder** action.
+
 ### Test Pattern Generator - PR 1: data model and rules (2026-12-18)
 
 - Added optional test pattern keys to the config model, strict save validation, and permissive load notes (`modules/config.py`, `modules/test_patterns.py`).

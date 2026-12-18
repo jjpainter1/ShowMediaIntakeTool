@@ -1498,6 +1498,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             fieldWarnings={screenWarnings}
             showSpecs={config.expected_specs}
             codecs={config.expected_codecs}
+            showPath={show.path}
+            showName={config.show_name}
+            testPatterns={config.test_patterns}
             onScreensChange={updateScreens}
           />
 

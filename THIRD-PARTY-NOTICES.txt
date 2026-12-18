@@ -44,5 +44,11 @@ Vite
   License: MIT
   https://vitejs.dev/
 
+Inter Font Family
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  https://rsms.me/inter/
+  Bundled in frontend/src/test-patterns/assets/Inter-VariableFont_opsz,wght.ttf
+  for consistent test-pattern rendering across machines.
+
 Full Python dependency list: requirements.txt in the install folder.
 Full frontend dependency list: see frontend/package-lock.json in source releases.

@@ -4,6 +4,13 @@ All notable changes to Show Media Intake Tool v2 are documented here for GitHub 
 
 ## Unreleased
 
+### Test patterns (PR 2: Canvas renderer and PNG export)
+
+- Added the self-contained HTML5 Canvas renderer in `frontend/src/test-patterns/` (enforced by ESLint `no-restricted-imports`) supporting all four styles: LED colour panels, LED gray checker, Projection, and Blended projection, plus the master Info Block toggle and horizontal alignment line (above or below the info block).
+- Bundled the Inter variable font (SIL OFL 1.1, credited in `THIRD-PARTY-NOTICES.txt`) with graceful fallback to `sans-serif`, and added a Web Worker (`render.worker.ts`) for off-thread PNG encoding.
+- Added `POST /api/test-patterns/plan` and `PUT /api/test-patterns/plan/{plan_id}/items/{index}` with stdlib PNG validation (magic bytes, IHDR dimensions/8-bit/non-interlaced RGB/RGBA, IEND), path-traversal/symlink checks, and atomic `.smit-part` + `os.replace` writes (plain overwrite after confirmation, no `_replaced` folder).
+- Added a minimal **Export test patterns** button on the Config → Screens tab with overwrite confirmation, progress, over-limit refusal (> 16384 px / > 268 MP), and **Open folder** action.
+
 ### Test patterns (PR 1: data model and rules)
 
 - `show_config.json` accepts optional test pattern settings: `screen_type`, `panel_resolution`, `blend`, and `test_pattern` on each screen, and `test_patterns` for the whole show. Schema stays 2. Shows without these keys load and save exactly as before.

@@ -1,0 +1,155 @@
+import type { BlendConfig, BlendZones, GridCounts, Derived, PatternSettings } from './types';
+
+export function gridCounts(width: number, height: number, cellW: number, cellH: number): GridCounts {
+  const cols = Math.ceil(width / cellW);
+  const rows = Math.ceil(height / cellH);
+  const count = cols * rows;
+  const last_col_px = width - (cols - 1) * cellW;
+  const last_row_px = height - (rows - 1) * cellH;
+
+  return { cols, rows, count, last_col_px, last_row_px };
+}
+
+export function blendCanvas(blend: BlendConfig): { width: number; height: number } {
+  const width = blend.cols * blend.displayW - (blend.cols - 1) * blend.overlapX;
+  const height = blend.rows * blend.displayH - (blend.rows - 1) * blend.overlapY;
+
+  return { width, height };
+}
+
+export function blendZones(blend: BlendConfig): BlendZones {
+  const stepX = blend.displayW - blend.overlapX;
+  const stepY = blend.displayH - blend.overlapY;
+  const canvasHeight = blendCanvas(blend).height;
+
+  const vertical: { x: number; y: number; width: number; height: number }[] = [];
+  for (let c = 1; c < blend.cols; c++) {
+    if (blend.overlapX > 0) {
+      vertical.push({
+        x: c * stepX,
+        y: 0,
+        width: blend.overlapX,
+        height: canvasHeight
+      });
+    }
+  }
+
+  const horizontal: { x: number; y: number; width: number; height: number }[] = [];
+  for (let r = 1; r < blend.rows; r++) {
+    if (blend.overlapY > 0) {
+      horizontal.push({
+        x: 0,
+        y: r * stepY,
+        width: blendCanvas(blend).width,
+        height: blend.overlapY
+      });
+    }
+  }
+
+  const projectors: { label: string; x: number; y: number; width: number; height: number }[] = [];
+  let idx = 0;
+  for (let r = 0; r < blend.rows; r++) {
+    for (let c = 0; c < blend.cols; c++) {
+      projectors.push({
+        label: `P${idx + 1}`,
+        x: c * stepX,
+        y: r * stepY,
+        width: blend.displayW,
+        height: blend.displayH
+      });
+      idx++;
+    }
+  }
+
+  return { vertical, horizontal, projectors };
+}
+
+export function horizontalLineY(height: number, thicknessPx: number, yPercent: number): number {
+  const thickness = Math.max(1, Math.min(height, Math.round(thicknessPx)));
+  let y = Math.round((yPercent / 100) * (height - thickness));
+  const max = Math.max(0, height - thickness);
+  y = Math.max(0, Math.min(y, max));
+
+  return y;
+}
+
+export function snapLineCoord(pos: number, lineWidth: number): number {
+  const roundedPos = Math.round(pos);
+  const remainder = Math.round(lineWidth) % 2;
+
+  return roundedPos + (remainder === 1 ? 0.5 : 0);
+}
+
+export function formatPanelLabel(colIndex: number, rowIndex: number, totalCols: number, totalRows: number): string {
+  const colDigits = Math.max(2, String(totalCols).length);
+  const rowDigits = Math.max(1, String(totalRows).length);
+
+  return `C${String(colIndex + 1).padStart(colDigits, '0')}·R${String(rowIndex + 1).padStart(rowDigits, '0')}`;
+}
+
+export function formatRowLetter(rowIndex: number): string {
+  let result = '';
+  let n = rowIndex;
+
+  while (n >= 0) {
+    const remainder = n % 26;
+    result = String.fromCharCode(65 + remainder) + result;
+    n = Math.floor(n / 26) - 1;
+  }
+
+  return result;
+}
+
+export function derive(settings: PatternSettings): Derived {
+  const isLed = settings.style === 'led_color' || settings.style === 'led_gray';
+  
+  let panels: GridCounts & { panel_w: number; panel_h: number } | undefined;
+  let squares: GridCounts & { square_px: number } | undefined;
+  let blend: { canvasW: number; canvasH: number; zones: BlendZones } | undefined;
+
+  const ratio = Math.round((settings.width / settings.height) * 100) / 100;
+
+  if (isLed) {
+    const panel_w = settings.panel?.w ?? 192;
+    const panel_h = settings.panel?.h ?? 192;
+    panels = { ...gridCounts(settings.width, settings.height, panel_w, panel_h), panel_w, panel_h };
+  } else {
+    const square_px = settings.squarePx ?? 120;
+    squares = { ...gridCounts(settings.width, settings.height, square_px, square_px), square_px };
+  }
+
+  if (settings.style === 'projection_blend' && settings.blend) {
+    const canvasSize = blendCanvas(settings.blend);
+    blend = {
+      canvasW: canvasSize.width,
+      canvasH: canvasSize.height,
+      zones: blendZones(settings.blend)
+    };
+  }
+
+  const cornerCircleRadius = isLed 
+    ? Math.min(panels!.panel_w, panels!.panel_h) * 1.5 
+    : settings.height / 4;
+  
+  const centerOuterRadius = settings.height / 2;
+  const centerInnerRadius = settings.height / 4;
+
+  const horizontalLineYValue = horizontalLineY(
+    settings.height,
+    settings.horizontalLine.thickness_px,
+    settings.horizontalLine.y_percent
+  );
+
+  return {
+    width: settings.width,
+    height: settings.height,
+    ratio,
+    panels,
+    squares,
+    blend,
+    cornerCircleRadius,
+    centerOuterRadius,
+    centerInnerRadius,
+    horizontalLineY: horizontalLineYValue
+  };
+}

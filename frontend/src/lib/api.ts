@@ -1139,3 +1139,62 @@ export function checkTestPatterns(body: {
     body: JSON.stringify(body),
   })
 }
+
+export type TestPatternOnExists = 'ask' | 'replace' | 'skip' | 'version'
+
+export type TestPatternPlanItem = {
+  index: number
+  screen_id: string
+  canvas: { width: number; height: number } | null
+  filename: string | null
+  exists: boolean
+  action: 'write' | 'replace' | 'skip' | 'version' | 'ask' | 'error'
+  error: string | null
+  render: 'ok' | 'warn_large' | 'too_large'
+  resolved: TestPatternScreenResult
+}
+
+export type TestPatternPlanResult = {
+  plan_id: string | null
+  folder: string
+  needs_decision: boolean
+  existing_files: string[]
+  items: TestPatternPlanItem[]
+  errors: { screen_id: string; message: string }[]
+  warnings: TestPatternIssue[]
+}
+
+export type TestPatternUploadResult = {
+  file: string
+  path: string
+  bytes: number
+  replaced: boolean
+}
+
+/** Plan a test-pattern PNG export for a show. Does not write files. */
+export function planTestPatterns(body: {
+  path: string
+  show_name: string
+  screens: ShowConfigData['screens']
+  test_patterns?: TestPatternSettings
+  screen_ids?: string[]
+  on_exists?: TestPatternOnExists
+}): Promise<TestPatternPlanResult> {
+  return apiRequest('/api/test-patterns/plan', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+/** Upload a rendered PNG blob for a planned screen item. */
+export function uploadTestPatternPng(
+  planId: string,
+  index: number,
+  pngBlob: Blob,
+): Promise<TestPatternUploadResult> {
+  return apiRequest(`/api/test-patterns/plan/${encodeURIComponent(planId)}/items/${index}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png' },
+    body: pngBlob,
+  })
+}

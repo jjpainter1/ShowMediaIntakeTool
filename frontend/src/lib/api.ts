@@ -739,6 +739,75 @@ export type ScreenExpectedSpecs = {
   audio_channels: number | null
 }
 
+/** Optional test pattern fields (Test Pattern Generator). All are optional in show_config.json. */
+export type ScreenType = 'led' | 'projection' | 'display'
+
+export type PatternStyle = 'led_color' | 'led_gray' | 'projection' | 'projection_blend'
+
+export type BlendLayout = {
+  displays: { cols: number; rows: number }
+  display_resolution: string
+  overlap?: { x: number; y: number }
+}
+
+export type PatternInfoSettings = {
+  /** Master switch for the whole info block. */
+  enabled?: boolean
+  project_name?: boolean
+  screen_id?: boolean
+  display_name?: boolean
+  resolution?: boolean
+  count?: boolean
+  ratio?: boolean
+  generated?: boolean
+  size_percent?: number
+}
+
+export type PatternLayerSettings = {
+  panel_labels?: boolean
+  edge_labels?: boolean
+  circles?: boolean
+  diagonals?: boolean
+  crosshair?: boolean
+  grid?: boolean
+}
+
+export type PatternLedGraySettings = {
+  panel_color_1?: string
+  panel_color_2?: string
+  grid_color?: string
+  text_color?: string
+  crosshair_color?: string
+  grid_line_px?: number
+  crosshair_px?: number
+  /** null means the crosshair spans the whole screen. */
+  crosshair_length_px?: number | null
+}
+
+export type PatternHorizontalLineSettings = {
+  enabled?: boolean
+  color?: string
+  thickness_px?: number
+  y_percent?: number
+  /** false draws the line under the info block; true draws it on top. */
+  above_info_block?: boolean
+}
+
+/** Show-wide test pattern defaults, and the same shape used by per-screen overrides. */
+export type TestPatternSettings = {
+  info?: PatternInfoSettings
+  layers?: PatternLayerSettings
+  projection?: { square_px?: number }
+  led_gray?: PatternLedGraySettings
+  horizontal_line?: PatternHorizontalLineSettings
+  reference_in_spec?: boolean
+}
+
+export type ScreenTestPattern = {
+  style?: PatternStyle
+  overrides?: TestPatternSettings
+}
+
 export type ShowConfigData = {
   schema_version: number
   preset: string
@@ -761,7 +830,12 @@ export type ShowConfigData = {
     name?: string
     resolution?: string
     expected_specs?: ScreenExpectedSpecs
+    screen_type?: ScreenType
+    panel_resolution?: string
+    blend?: BlendLayout
+    test_pattern?: ScreenTestPattern
   }[]
+  test_patterns?: TestPatternSettings
   validation_strictness: Record<string, string>
   intake?: {
     mode: 'routed' | 'flat'
@@ -1014,4 +1088,54 @@ export function describeApiError(err: unknown): string {
     return UNREACHABLE_MESSAGE
   }
   return GENERIC_ERROR
+}
+
+// --- Test patterns ---
+
+export type TestPatternIssue = {
+  index: number | null
+  field: string
+  message: string
+  level: 'error' | 'warning'
+}
+
+export type TestPatternScreenResult = {
+  index: number | null
+  id: string | null
+  style: PatternStyle
+  screen_type: ScreenType
+  canvas: { width: number; height: number } | null
+  settings: TestPatternSettings & {
+    style: PatternStyle
+    screen_type: ScreenType
+    panel_resolution: string
+    blend: BlendLayout | null
+  }
+  derived: Record<string, unknown>
+  lines: Record<string, string>
+  filename: string | null
+  folder: string
+  render: 'ok' | 'warn_large' | 'too_large'
+  errors: { field: string; message: string }[]
+  warnings: string[]
+}
+
+export type TestPatternCheckResult = {
+  ok: boolean
+  errors: TestPatternIssue[]
+  warnings: TestPatternIssue[]
+  folder: string
+  screens: TestPatternScreenResult[]
+}
+
+/** Validate and resolve test pattern settings. Nothing is written to disk. */
+export function checkTestPatterns(body: {
+  show_name: string
+  screens: ShowConfigData['screens']
+  test_patterns?: TestPatternSettings
+}): Promise<TestPatternCheckResult> {
+  return apiRequest('/api/test-patterns/check', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }

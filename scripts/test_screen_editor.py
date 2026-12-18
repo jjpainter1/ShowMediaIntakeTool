@@ -451,7 +451,7 @@ def test_live_check_and_save_agree() -> None:
         [{"id": "SCR01", "name": "A"}, {"id": "SCR01", "name": "B"}],
         [{"id": "SCR01", "name": "A"}, {"id": "scr01", "name": "B"}],
         [{"id": "SCR 1", "name": "A"}],
-        [{"id": "SCR01", "name": "Bad name"}],
+        [{"id": "SCR01", "name": "Bad/name"}],
         [{"id": "SCR01", "name": "A", "resolution": "1920"}],
         [{"id": "SCR01", "name": "A", "resolution": "0x1080"}],
         [{"id": "SCR01", "name": "A", "expected_specs": {

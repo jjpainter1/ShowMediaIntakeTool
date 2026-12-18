@@ -41,6 +41,7 @@ $tests = @(
     "scripts\test_spec_generator.py",
     "scripts\test_intake_summary.py",
     "scripts\test_screen_editor.py",
+    "scripts\test_test_patterns.py",
     "scripts\test_intake_safety.py",
     "scripts\test_runtime_discovery.py",
     "scripts\test_api_phase12.py",

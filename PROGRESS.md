@@ -316,3 +316,10 @@ Wire backend spawn/cleanup inside Tauri (`tauri-plugin-shell` or Rust `std::proc
 - [ ] **Hide launcher terminal window** — hidden PowerShell + error dialogs (see Planned updates §3)
 - [ ] **Dashboard Explorer on top** — foreground Explorer when opening paths from dashboard (see Planned updates §4)
 
+### Test Pattern Generator - PR 1: data model and rules (2026-12-18)
+
+- Added optional test pattern keys to the config model, strict save validation, and permissive load notes (`modules/config.py`, `modules/test_patterns.py`).
+- Added `POST /api/test-patterns/check` and matching TypeScript types in `frontend/src/lib/api.ts`. No UI yet.
+- Relaxed the display-name rule to allow spaces and `. ( ) &`.
+- Added `scripts/test_test_patterns.py`, shared fixtures in `docs/specs/fixtures/test_pattern_cases.json`, and the approved mockups in `docs/specs/test-patterns/`.
+- Next: PR 2 (renderer and export), then PR 3 (Test Patterns tab).

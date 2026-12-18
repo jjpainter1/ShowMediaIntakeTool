@@ -450,39 +450,108 @@ def test_check() -> None:
     print("PASS  the check resolves each screen and reports issues without writing anything")
 
 
-def test_check_api() -> None:
-    from fastapi.testclient import TestClient
+def _free_port() -> int:
+    import socket
 
-    from backend.instance import instance
-    from backend.main import app
+    for _ in range(8):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+        probe.close()
+        if port != 18080:
+            return port
+    raise AssertionError("could not reserve a test port")
 
-    client = TestClient(app)
-    body = {"show_name": "Demo", "screens": [{"id": "SCR01", "name": "Center Blend", "resolution": "1920x1080"}]}
-    previous = instance.token
+
+def _post(port: int, body: dict, token: str | None) -> tuple[int, str]:
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/test-patterns/check",
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+    )
+    request.add_header("Content-Type", "application/json")
+    if token is not None:
+        request.add_header("X-SMIT-Token", token)
     try:
-        instance.token = "test-token"
-        assert client.post("/api/test-patterns/check", json=body).status_code == 401
-        headers = {"X-SMIT-Token": "test-token"}
-        response = client.post("/api/test-patterns/check", json=body, headers=headers)
-        assert response.status_code == 200, response.text
-        data = response.json()
-        assert data["ok"] is True
-        assert data["screens"][0]["filename"] == "SCR01_Demo_TestPattern_1920x1080.png"
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8")
 
-        response = client.post(
-            "/api/test-patterns/check",
-            json={"show_name": "Demo", "screens": [{"id": "SCR01", "screen_type": 5, "resolution": "10x10"}],
-                  "test_patterns": {"info": {"size_percent": 5}}},
-            headers=headers,
+
+def test_check_api() -> None:
+    """Start a private backend, the same way scripts/test_api_phase12.py does."""
+    import os
+    import subprocess
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp)
+        port = _free_port()
+        env = os.environ.copy()
+        env["LOCALAPPDATA"] = str(local)
+        env["SMIT_PORT"] = str(port)
+        env["PYTHONPATH"] = str(ROOT)
+        kwargs: dict = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "backend.serve"],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **kwargs,
         )
-        assert response.status_code == 200, response.text
-        text = response.text
-        assert "Traceback" not in text
-        found = [e["message"] for e in response.json()["errors"]]
-        assert "Screen type has to be LED, Projection or Display." in found, found
-        assert "Info block size has to be from 50 to 200 %." in found, found
-    finally:
-        instance.token = previous
+        try:
+            runtime = local / "ShowMediaIntakeTool" / "runtime.json"
+            deadline = time.time() + 20
+            info: dict = {}
+            while time.time() < deadline:
+                if runtime.is_file():
+                    try:
+                        info = json.loads(runtime.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        info = {}
+                    if info.get("port") and info.get("token"):
+                        break
+                time.sleep(0.05)
+            assert info.get("token"), "backend did not start"
+            token = info["token"]
+
+            body = {"show_name": "Demo", "screens": [
+                {"id": "SCR01", "name": "Center Blend", "resolution": "1920x1080"},
+            ]}
+            status, _ = _post(port, body, None)
+            assert status == 401, status
+            status, text = _post(port, body, token)
+            assert status == 200, text
+            data = json.loads(text)
+            assert data["ok"] is True, data
+            assert data["screens"][0]["filename"] == "SCR01_Demo_TestPattern_1920x1080.png"
+
+            status, text = _post(
+                port,
+                {"show_name": "Demo",
+                 "screens": [{"id": "SCR01", "screen_type": 5, "resolution": "10x10"}],
+                 "test_patterns": {"info": {"size_percent": 5}}},
+                token,
+            )
+            assert status == 200, text
+            assert "Traceback" not in text
+            found = [e["message"] for e in json.loads(text)["errors"]]
+            assert "Screen type has to be LED, Projection or Display." in found, found
+            assert "Info block size has to be from 50 to 200 %." in found, found
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
     print("PASS  POST /api/test-patterns/check needs the token and answers in plain English")
 
 

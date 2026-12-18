@@ -4461,3 +4461,114 @@ code {
   margin: auto;
   align-self: center;
 }
+
+/* Fit mode: the canvas is scaled by CSS to sit fully inside the preview viewport, no scrollbars. */
+.tp-preview-stage.tp-zoom-fit,
+.tp-lightbox-stage.tp-zoom-fit {
+  overflow: hidden;
+}
+
+.tp-zoom-fit > .tp-zoom-center {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.tp-zoom-fit .tp-preview-canvas.tp-zoom-canvas {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Style Options color rows: label, picker, hex and presets in aligned columns. */
+.tp-color-input-group {
+  display: grid;
+  grid-template-columns: 120px 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-color-input-group > label {
+  white-space: nowrap;
+}
+
+.tp-color-input-group > input[type="color"] {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.tp-color-input-group > input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.tp-color-presets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-color-input-group > .tp-field-error {
+  grid-column: 1 / -1;
+}
+
+/* Horizontal Line color swatches */
+.tp-hline-color .tp-swatch-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.tp-hline-color {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-bottom: 6px;
+}
+
+.tp-hline-color .tp-swatch-active,
+.tp-color-presets .tp-swatch-active {
+  transform: none;
+  outline: none;
+  border-radius: 5px;
+  box-shadow: 0 0 0 2px #141820, 0 0 0 4px #3b82f6;
+}
+
+.tp-hline-thickness,
+.tp-hline-ypos {
+  margin-top: 6px;
+}
+
+.tp-hline-ypos {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* Custom Project Name in the Info Block */
+.tp-project-name-field {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-basis: 100%;
+  width: 100%;
+  margin: 4px 0;
+}
+
+.tp-project-name-field label {
+  white-space: nowrap;
+}
+
+.tp-project-name-field input[type="text"] {
+  flex: 1;
+  min-width: 0;
+}

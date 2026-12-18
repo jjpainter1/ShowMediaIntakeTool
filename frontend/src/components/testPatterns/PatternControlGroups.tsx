@@ -5,6 +5,8 @@ import { HORIZONTAL_LINE_SWATCHES, type OverrideGroupKey } from './testPatternSt
 type PatternControlGroupsProps = {
   mode: 'screen' | 'defaults'
   style?: PatternStyle
+  /** Show name, used as the placeholder for the custom Project Name. */
+  showName?: string
   info: Required<PatternInfoSettings>
   layers: Required<PatternLayerSettings>
   horizontalLine: Required<PatternHorizontalLineSettings>
@@ -90,6 +92,7 @@ const normalizeColorInput = (value: string): string => {
 export const PatternControlGroups = ({
   mode,
   style,
+  showName,
   info,
   layers,
   horizontalLine,
@@ -167,18 +170,20 @@ export const PatternControlGroups = ({
         disabled={disabled}
         aria-label={`${label} hex code`}
       />
-      {HORIZONTAL_LINE_SWATCHES.slice(0, 3).map((swatch) => (
-        <button
-          key={swatch.color}
-          type="button"
-          className={`tp-swatch ${value.toLowerCase() === swatch.color ? 'tp-swatch-active' : ''}`}
-          style={{ backgroundColor: swatch.color }}
-          onClick={() => onChange(swatch.color)}
-          disabled={disabled}
-          aria-label={swatch.label}
-          title={swatch.label}
-        />
-      ))}
+      <span className="tp-color-presets">
+        {HORIZONTAL_LINE_SWATCHES.slice(0, 3).map((swatch) => (
+          <button
+            key={swatch.color}
+            type="button"
+            className={`tp-swatch ${value.toLowerCase() === swatch.color ? 'tp-swatch-active' : ''}`}
+            style={{ backgroundColor: swatch.color }}
+            onClick={() => onChange(swatch.color)}
+            disabled={disabled}
+            aria-label={swatch.label}
+            title={swatch.label}
+          />
+        ))}
+      </span>
       <FieldError message={fieldErrors?.[errorKey]} />
     </div>
   )
@@ -228,6 +233,25 @@ export const PatternControlGroups = ({
                 disabled={!info.enabled}
               />
             ))}
+
+            {/* Custom project name (blank uses the show name) */}
+            <div className="tp-project-name-field">
+              <label htmlFor={`tp-project-name-${mode}`}>Project Name</label>
+              <input
+                id={`tp-project-name-${mode}`}
+                type="text"
+                maxLength={120}
+                value={info.project_name_override ?? ''}
+                placeholder={showName ? `Default: ${showName}` : 'Default: show name'}
+                disabled={!info.enabled}
+                onChange={(e) => onChangeInfo({ project_name_override: e.target.value })}
+                onBlur={(e) => {
+                  const trimmed = e.target.value.trim()
+                  if (trimmed !== e.target.value) onChangeInfo({ project_name_override: trimmed })
+                }}
+              />
+            </div>
+            <FieldError message={fieldErrors?.['info.project_name_override']} />
 
             {/* Size slider */}
             <div className="tp-size-control">

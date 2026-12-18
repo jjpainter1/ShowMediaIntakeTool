@@ -48,11 +48,18 @@ function clampZoom(scale: number): number {
 
 type Size = { w: number; h: number }
 
-/** Measures the content box of an element, updated on resize. */
-function useElementSize(ref: RefObject<HTMLElement | null>, active: boolean): Size {
+/** Measures the content box of an element, updated on resize and when the element changes. */
+function useElementSize(active: boolean): [Size, (el: HTMLDivElement | null) => void, RefObject<HTMLDivElement | null>] {
+  const ref = useRef<HTMLDivElement | null>(null)
+  const [node, setNode] = useState<HTMLDivElement | null>(null)
   const [size, setSize] = useState<Size>({ w: 0, h: 0 })
+  // Callback ref: re-binds the observer if React swaps the element.
+  const setRef = useCallback((el: HTMLDivElement | null) => {
+    ref.current = el
+    setNode(el)
+  }, [])
   useLayoutEffect(() => {
-    const el = ref.current
+    const el = node
     if (!el || !active) return
     const update = () => {
       const w = el.clientWidth
@@ -67,8 +74,8 @@ function useElementSize(ref: RefObject<HTMLElement | null>, active: boolean): Si
     const ro = new ResizeObserver(update)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ref, active])
-  return size
+  }, [node, active])
+  return [size, setRef, ref]
 }
 
 /**
@@ -78,11 +85,10 @@ function useZoomStage(
   settings: PatternSettings | null,
   fontsReady: boolean,
   active: boolean,
-  stageRef: RefObject<HTMLDivElement | null>,
   canvasRef: RefObject<HTMLCanvasElement | null>,
 ) {
   const [zoom, setZoom] = useState<ZoomState>(FIT)
-  const stage = useElementSize(stageRef, active)
+  const [stage, setStageRef, stageRef] = useElementSize(active)
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
   const [dragging, setDragging] = useState(false)
 
@@ -93,7 +99,19 @@ function useZoomStage(
     return Math.min(availW / settings.width, availH / settings.height)
   }, [settings, stage])
 
-  const scale = zoom.mode === 'fit' ? fitScale : zoom.scale
+  const isFit = zoom.mode === 'fit'
+  const scale = isFit ? fitScale : zoom.scale
+
+  // Scale actually shown while in Fit mode, read from the rendered canvas so
+  // stepping with - / + or the wheel always starts from what is on screen.
+  const currentFitScale = useCallback(() => {
+    const canvas = canvasRef.current
+    if (canvas && settings && settings.width > 0) {
+      const shown = canvas.getBoundingClientRect().width
+      if (shown > 0) return shown / settings.width
+    }
+    return fitScale
+  }, [canvasRef, settings, fitScale])
 
   // Render the canvas (native size when reasonable so zooming stays crisp).
   useEffect(() => {
@@ -111,18 +129,32 @@ function useZoomStage(
         Math.round(settings.height * Math.max(fitScale, 1) * dpr),
       )
     }
-    canvas.style.width = Math.max(1, Math.round(settings.width * scale)) + 'px'
-    canvas.style.height = Math.max(1, Math.round(settings.height * scale)) + 'px'
-  }, [settings, scale, fitScale, fontsReady, active, canvasRef])
+    if (isFit) {
+      // Fit mode: CSS sizes the canvas to the viewport (see .tp-zoom-fit rules).
+      canvas.style.width = ''
+      canvas.style.height = ''
+    } else {
+      canvas.style.width = Math.max(1, Math.round(settings.width * scale)) + 'px'
+      canvas.style.height = Math.max(1, Math.round(settings.height * scale)) + 'px'
+    }
+  }, [settings, scale, isFit, fitScale, fontsReady, active, canvasRef])
+
+  // Reset scroll position when switching back to Fit.
+  useLayoutEffect(() => {
+    const el = stageRef.current
+    if (!el || !isFit) return
+    el.scrollLeft = 0
+    el.scrollTop = 0
+  }, [isFit, stageRef, settings])
 
   const zoomBy = useCallback(
     (factor: number) => {
       setZoom((prev) => {
-        const base = prev.mode === 'fit' ? fitScale : prev.scale
+        const base = prev.mode === 'fit' ? currentFitScale() : prev.scale
         return { mode: 'zoom', scale: clampZoom(base * factor) }
       })
     },
-    [fitScale],
+    [currentFitScale],
   )
   const zoomIn = useCallback(() => zoomBy(ZOOM_STEP), [zoomBy])
   const zoomOut = useCallback(() => zoomBy(1 / ZOOM_STEP), [zoomBy])
@@ -141,13 +173,13 @@ function useZoomStage(
       event.preventDefault()
       const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
       setZoom((prev) => {
-        const base = prev.mode === 'fit' ? fitScale : prev.scale
+        const base = prev.mode === 'fit' ? currentFitScale() : prev.scale
         return { mode: 'zoom', scale: clampZoom(base * factor) }
       })
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [active, settings, fitScale, stageRef])
+  }, [active, settings, currentFitScale, stageRef, stage])
 
   const canPan = Boolean(
     settings &&
@@ -182,7 +214,8 @@ function useZoomStage(
     onPointerCancel: endDrag,
     onDoubleClick: toggleFit,
   }
-  const stageClass = (canPan ? ' tp-zoom-pannable' : '') + (dragging ? ' tp-zoom-dragging' : '')
+  const stageClass =
+    (isFit ? ' tp-zoom-fit' : canPan ? ' tp-zoom-pannable' : '') + (dragging && !isFit ? ' tp-zoom-dragging' : '')
   const readout = zoom.mode === 'fit' ? 'Fit' : Math.round(scale * 100) + '%'
 
   return {
@@ -194,6 +227,7 @@ function useZoomStage(
     setFit,
     setActual,
     reset,
+    setStageRef,
     stageHandlers,
     stageClass,
   }
@@ -257,9 +291,8 @@ function PatternLightbox({
   fontsReady: boolean
   onClose: () => void
 }) {
-  const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const stage: ZoomStage = useZoomStage(settings, fontsReady, true, stageRef, canvasRef)
+  const stage: ZoomStage = useZoomStage(settings, fontsReady, true, canvasRef)
   const closeRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
@@ -292,7 +325,7 @@ function PatternLightbox({
       </div>
       <div
         className={'tp-lightbox-stage' + stage.stageClass}
-        ref={stageRef}
+        ref={stage.setStageRef}
         {...stage.stageHandlers}
       >
         <div className="tp-zoom-center">
@@ -366,9 +399,8 @@ export function PatternPreview({
     return Boolean(layout?.shrunkToFit)
   }, [activeSettings])
 
-  const stageRef = useRef<HTMLDivElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const stage: ZoomStage = useZoomStage(activeSettings, fontsReady, true, stageRef, canvasRef)
+  const stage: ZoomStage = useZoomStage(activeSettings, fontsReady, true, canvasRef)
 
   const closeLightbox = useCallback(() => setLightboxOpen(false), [])
 
@@ -392,7 +424,7 @@ export function PatternPreview({
       )}
       <div
         className={'tp-preview-stage' + (isInvalid ? ' tp-preview-stage-invalid' : '') + stage.stageClass}
-        ref={stageRef}
+        ref={stage.setStageRef}
         {...(activeSettings ? stage.stageHandlers : {})}
       >
         {isTooLarge ? (

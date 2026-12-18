@@ -282,6 +282,7 @@ export function TestPatternsTab({
 
               <PatternControlGroups
                 mode="defaults"
+                showName={showName}
                 info={showDefaultsResolved.info}
                 layers={showDefaultsResolved.layers}
                 horizontalLine={showDefaultsResolved.horizontal_line}
@@ -555,6 +556,7 @@ export function TestPatternsTab({
                 key={activeScreenKey}
                 mode="screen"
                 style={activeStyle}
+                showName={showName}
                 info={selectedResolved.info}
                 layers={selectedResolved.layers}
                 horizontalLine={selectedResolved.horizontal_line}

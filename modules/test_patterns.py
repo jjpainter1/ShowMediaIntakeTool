@@ -47,6 +47,7 @@ DEFAULTS: dict = {
     "info": {
         "enabled": True,
         "project_name": True,
+        "project_name_override": "",
         "screen_id": True,
         "display_name": True,
         "resolution": True,
@@ -183,6 +184,15 @@ def _int_range(low: int, high: int | None, message: str):
     return check
 
 
+PROJECT_NAME_OVERRIDE_MAX = 120
+
+
+def _check_project_name_override(value: object, label: str) -> str | None:
+    if isinstance(value, str) and len(value.strip()) <= PROJECT_NAME_OVERRIDE_MAX:
+        return None
+    return f"{label} has to be text of {PROJECT_NAME_OVERRIDE_MAX} characters or fewer."
+
+
 def _check_size_percent(value: object, label: str) -> str | None:
     if _is_number(value) and 50 <= value <= 200:  # type: ignore[operator]
         return None
@@ -217,6 +227,7 @@ def _schema(canvas_height: int | None) -> dict:
         "info": {
             "enabled": ("Info block", _check_bool),
             "project_name": ("Project name line", _check_bool),
+            "project_name_override": ("Project Name", _check_project_name_override),
             "screen_id": ("Screen ID line", _check_bool),
             "display_name": ("Display name line", _check_bool),
             "resolution": ("Resolution line", _check_bool),
@@ -260,6 +271,8 @@ def _normalize_value(key: str, value: object) -> object:
         return int(value)
     if (key == "color" or key.endswith("_color")) and isinstance(value, str):
         return value.lower()
+    if key == "project_name_override" and isinstance(value, str):
+        return value.strip()
     return value
 
 
@@ -702,7 +715,9 @@ def resolve_screen(
         day = (today or date.today()).isoformat()
         name = screen.get("name")
         lines = {
-            "project_name": str(show_name or "").upper(),
+            "project_name": (
+                str(settings["info"].get("project_name_override") or "").strip() or str(show_name or "")
+            ).upper(),
             "screen_id": str(screen.get("id") or ""),
             "display_name": name.strip() if isinstance(name, str) else "",
             "resolution": f"{width} × {height} px",

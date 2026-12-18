@@ -1,5 +1,5 @@
 import type { Ctx2D, Derived, PatternSettings } from '../types'
-import { formatPanelLabel, snapLineCoord } from '../geometry'
+import { fillTextOutlined, formatPanelLabel, snapLineCoord } from '../geometry'
 import { LED_COLOR_GRID_COLOR, LED_COLOR_LINE_COLOR, ledPanelColor } from '../palette'
 
 export function drawLedColor(
@@ -67,7 +67,7 @@ export function drawLedColor(
         const x = c * pw
         const actualW = Math.min(pw, width - x)
         if (actualW < 24) continue
-        ctx.fillText(formatPanelLabel(c, r, cols, rows), x + inset, y + inset)
+        fillTextOutlined(ctx, formatPanelLabel(c, r, cols, rows), x + inset, y + inset, fontSize)
       }
     }
   }

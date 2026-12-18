@@ -30,6 +30,7 @@ export const HORIZONTAL_LINE_SWATCHES: { color: string; label: string }[] = [
 export const DEFAULT_INFO_SETTINGS: Required<PatternInfoSettings> = {
   enabled: true,
   project_name: true,
+  project_name_override: '',
   screen_id: true,
   display_name: true,
   resolution: true,

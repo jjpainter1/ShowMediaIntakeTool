@@ -824,11 +824,54 @@ def test_plan_and_export_api() -> None:
     print("PASS  POST /api/test-patterns/plan and PUT /items/{index} enforce auth, PNG checks, and plain overwrite")
 
 
+def test_project_name_override() -> None:
+    screen = {"id": "SCR01", "name": "House Left", "resolution": "1920x1080"}
+    custom = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "  Gala Night  "}}}),
+        None,
+        "DemoShowTemplate",
+    )
+    assert custom["lines"]["project_name"] == "GALA NIGHT", custom["lines"]
+    assert custom["settings"]["info"]["project_name_override"] == "Gala Night", custom["settings"]["info"]
+    assert custom["errors"] == [], custom["errors"]
+
+    from_show = tp.resolve_screen(screen, {"info": {"project_name_override": "Tour 2027"}}, "DemoShowTemplate")
+    assert from_show["lines"]["project_name"] == "TOUR 2027", from_show["lines"]
+
+    blank = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "   "}}}),
+        {"info": {"project_name_override": "Tour 2027"}},
+        "DemoShowTemplate",
+    )
+    assert blank["lines"]["project_name"] == "DEMOSHOWTEMPLATE", blank["lines"]
+
+    plain = tp.resolve_screen(screen, None, "DemoShowTemplate")
+    assert plain["lines"]["project_name"] == "DEMOSHOWTEMPLATE", plain["lines"]
+    assert plain["settings"]["info"]["project_name_override"] == ""
+
+    too_long = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": "x" * 121}}}),
+        None,
+        "DemoShowTemplate",
+        strict=True,
+    )
+    assert any("Project Name" in e["message"] for e in too_long["errors"]), too_long["errors"]
+    not_text = tp.resolve_screen(
+        dict(screen, test_pattern={"overrides": {"info": {"project_name_override": 5}}}),
+        None,
+        "DemoShowTemplate",
+        strict=True,
+    )
+    assert any("Project Name" in e["message"] for e in not_text["errors"]), not_text["errors"]
+    print("PASS  custom Project Name override, blank falls back to the show name")
+
+
 def main() -> None:
     test_defaults_and_merge()
     test_default_styles()
     test_fixtures()
     test_lines_and_names()
+    test_project_name_override()
     test_display_names()
     test_validation_messages()
     test_limits_do_not_block_save()

@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import type { ShowConfigData, TestPatternSettings } from '../../lib/api'
 import { screenRowKey } from '../screens/screenList'
-import { screenAccent } from '../screens/screenMotion'
+import { screenAccentFor } from '../screens/screenMotion'
 import { useTestPatternExport } from '../screens/useTestPatternExport'
 import { ExportTestPatternsFeedback } from '../screens/ExportTestPatternsControl'
 import { DraftNumberInput, MathNumberInput } from './DraftNumberInput'
@@ -199,7 +199,7 @@ export function TestPatternsTab({
               {screens.map((screen, index) => {
                 const key = screenRowKey(screen, index)
                 const isSelected = !editingDefaults && index === selectedIndex
-                const accent = screenAccent(screen.uid, index)
+                const accent = screenAccentFor(screen, index)
                 const rowStyle = { '--tp-accent': accent } as CSSProperties
                 const screenId = screen.id.trim()
                 return (

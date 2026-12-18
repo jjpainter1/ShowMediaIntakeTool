@@ -4630,3 +4630,106 @@ code {
   font-size: 0.72rem;
   color: #8b949e;
 }
+
+/* Screens tab: clickable left color tab and its color popover. */
+.screens-editor .screen-card::before {
+  content: none;
+}
+
+.screens-editor .screen-color-tab {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 11px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--card-accent);
+  opacity: 0.85;
+  cursor: pointer;
+  transition: filter 0.12s ease, opacity 0.12s ease, width 0.12s ease;
+}
+
+.screens-editor .screen-color-tab:hover,
+.screens-editor .screen-color-tab[aria-expanded="true"] {
+  filter: brightness(1.18);
+  opacity: 1;
+  width: 13px;
+}
+
+.screen-color-popover {
+  position: fixed;
+  z-index: 1100;
+  width: 236px;
+  box-sizing: border-box;
+  padding: 10px 12px 12px;
+  background: #242424;
+  color: #dce4ee;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  font-size: 0.82rem;
+}
+
+.screen-color-title {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.screen-color-swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 28px);
+  gap: 8px;
+}
+
+.screen-color-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.screen-color-swatch.is-active {
+  box-shadow: 0 0 0 2px #141820, 0 0 0 4px #3b82f6;
+}
+
+.screen-color-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.screen-color-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.screen-color-custom input[type="color"] {
+  width: 32px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #444;
+  border-radius: 4px;
+  background: #1a1a1a;
+  cursor: pointer;
+}
+
+.screen-color-reset {
+  background: #2c2c2c;
+  color: #dce4ee;
+  border: 1px solid #3a3a3a;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.screen-color-reset:hover {
+  border-color: #5aacda;
+}

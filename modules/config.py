@@ -12,6 +12,8 @@ from modules.media_formats import ExpectedMediaConfig, normalize_extension, pars
 # Only letters, digits, hyphens, underscores, no spaces or special characters.
 # \Z (not $) so a trailing newline does not count as the end of the id.
 FILENAME_SAFE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+# Optional per-screen accent color, #RRGGBB.
+SCREEN_COLOR_RE = re.compile(r"\A#[0-9A-Fa-f]{6}\Z")
 # Show names may also contain spaces between words (leading and trailing spaces are ignored).
 SHOW_NAME_SAFE = re.compile(r"\A[A-Za-z0-9_ -]+\Z")
 MAX_SCREEN_ID_LENGTH = 64
@@ -720,6 +722,15 @@ def screen_issues(
                 _validate_spec_overrides(specs, f"screens[{i}].expected_specs")
             except ConfigInvalidError as exc:
                 errors.append(ScreenIssue(i, "specs", str(exc)))
+
+        color = screen.get("color")
+        if color is not None and not (isinstance(color, str) and (color.strip() == "" or SCREEN_COLOR_RE.match(color.strip()))):
+            label = screen_id.strip() or f"Screen {i + 1}"
+            errors.append(ScreenIssue(
+                i,
+                "color",
+                f"{label} has an invalid color {color!r}. Use a hex color like #4f9dde, or remove it to use the automatic color.",
+            ))
 
         from modules.test_patterns import screen_pattern_issues
 

@@ -7,7 +7,7 @@ import { DeleteScreenModal } from './DeleteScreenModal'
 import { ExportTestPatternsFeedback } from './ExportTestPatternsControl'
 import { useTestPatternExport } from './useTestPatternExport'
 import { ScreenCard } from './ScreenCard'
-import { screenAccent, useFlipAnimation } from './screenMotion'
+import { screenAccentFor, useFlipAnimation } from './screenMotion'
 import { isSortedById, sortScreensById, type SortDirection } from './screenSort'
 import {
   dragCommitsMove,
@@ -489,7 +489,7 @@ export function ScreensEditor({
               perScreen={perScreen}
               fieldErrors={fieldErrors}
               fieldWarnings={fieldWarnings}
-              accent={screenAccent(screen.uid, index)}
+              accent={screenAccentFor(screen, index)}
               justMoved={
                 moved && screen.uid && moved.uids.includes(screen.uid)
                   ? moved.nonce % 2 === 0

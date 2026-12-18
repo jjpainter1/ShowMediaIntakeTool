@@ -1,8 +1,10 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { evaluateMathExpr, splitResolution } from '../../lib/mathExpr'
 import type { CSSProperties, PointerEvent, KeyboardEvent } from 'react'
 import type { FieldErrors } from '../../lib/configValidation'
 import { AspectCard } from './AspectCard'
+import { normalizeScreenColor, SCREEN_ACCENTS, SCREEN_EXTRA_COLORS } from './screenMotion'
 import { parseFramerateDraft } from './framerateDraft'
 import { screenLabel, type ScreenDraft } from './screenList'
 import type { DragEndReason } from './screenOrder'
@@ -257,6 +259,135 @@ function CustomResolutionFields({
   )
 }
 
+
+function ScreenColorTab({
+  label,
+  accent,
+  custom,
+  onPick,
+}: {
+  label: string
+  accent: string
+  custom: string | null
+  onPick: (color: string | null) => void
+}) {
+  const tabRef = useRef<HTMLButtonElement>(null)
+  const popRef = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
+  const open = pos !== null
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node
+      if (popRef.current?.contains(target) || tabRef.current?.contains(target)) return
+      setPos(null)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        setPos(null)
+        tabRef.current?.focus()
+      }
+    }
+    const close = () => setPos(null)
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [open])
+
+  function toggle() {
+    if (open) {
+      setPos(null)
+      return
+    }
+    const rect = tabRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const width = 236
+    const left = Math.max(8, Math.min(rect.right + 8, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(rect.top, window.innerHeight - 190))
+    setPos({ top, left })
+  }
+
+  const current = accent.toLowerCase()
+  const swatches = [...SCREEN_ACCENTS, ...SCREEN_EXTRA_COLORS]
+
+  return (
+    <>
+      <button
+        ref={tabRef}
+        type="button"
+        className="screen-color-tab"
+        title="Click to pick screen color"
+        aria-label={`Pick color for ${label}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={toggle}
+      />
+      {pos &&
+        createPortal(
+          <div
+            ref={popRef}
+            className="screen-color-popover"
+            role="dialog"
+            aria-label={`Screen color for ${label}`}
+            style={{ top: pos.top, left: pos.left }}
+          >
+            <div className="screen-color-title">Screen Color</div>
+            <div className="screen-color-swatches">
+              {swatches.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={'screen-color-swatch' + (color.toLowerCase() === current ? ' is-active' : '')}
+                  style={{ background: color }}
+                  title={color}
+                  aria-label={`Use color ${color}`}
+                  aria-pressed={color.toLowerCase() === current}
+                  onClick={() => {
+                    onPick(color.toLowerCase())
+                    setPos(null)
+                  }}
+                />
+              ))}
+            </div>
+            <div className="screen-color-footer">
+              <label className="screen-color-custom">
+                <span>Custom</span>
+                <input
+                  type="color"
+                  value={current}
+                  aria-label={`Custom color for ${label}`}
+                  onChange={(event) => onPick(event.target.value.toLowerCase())}
+                />
+              </label>
+              {custom && (
+                <button
+                  type="button"
+                  className="screen-color-reset"
+                  onClick={() => {
+                    onPick(null)
+                    setPos(null)
+                  }}
+                >
+                  Reset to auto
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
 export function ScreenCard({
   screen,
   index,
@@ -327,6 +458,18 @@ export function ScreenCard({
       role="listitem"
       aria-label={`Screen ${position} of ${count}: ${label}`}
     >
+      <ScreenColorTab
+        label={label}
+        accent={accent}
+        custom={normalizeScreenColor(screen.color)}
+        onPick={(color) => {
+          if (color === null) {
+            onPatch({ color: undefined })
+          } else {
+            onPatch({ color })
+          }
+        }}
+      />
       <div className="screen-card-toolbar">
         <button
           type="button"

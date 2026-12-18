@@ -351,6 +351,8 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
     screens: config.screens.map((screen) => {
       const rest = { ...screen }
       delete rest.uid
+      delete rest.color
+      const color = typeof screen.color === 'string' ? screen.color.trim().toLowerCase() : ''
       delete rest.name
       delete rest.resolution
       delete rest.expected_specs
@@ -359,6 +361,7 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
         id: screen.id.trim(),
         ...(screen.name?.trim() ? { name: screen.name.trim() } : {}),
         ...(screen.resolution?.trim() ? { resolution: screen.resolution.trim() } : {}),
+        ...(/^#[0-9a-f]{6}$/.test(color) ? { color } : {}),
       }
       if (perScreen && screen.expected_specs) {
         row.expected_specs = { ...screen.expected_specs }

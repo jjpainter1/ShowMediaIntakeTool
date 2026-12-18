@@ -836,6 +836,8 @@ export type ShowConfigData = {
     panel_resolution?: string
     blend?: BlendLayout
     test_pattern?: ScreenTestPattern
+    /** Optional manual accent color, #RRGGBB. Omitted means the automatic palette color. */
+    color?: string
   }[]
   test_patterns?: TestPatternSettings
   validation_strictness: Record<string, string>

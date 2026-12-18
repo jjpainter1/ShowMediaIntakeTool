@@ -726,3 +726,47 @@ describe('show name with spaces', () => {
     )
   })
 })
+
+describe('screen color tab', () => {
+  it('round 7: shows the clickable color tab and honors a manual screen color', () => {
+    const html = renderToStaticMarkup(
+      createElement(ScreenCard, {
+        screen: { uid: 'u1', id: 'SCR01', name: 'House Left', resolution: '1920x1080', color: '#B77FD6' },
+        index: 0,
+        count: 1,
+        perScreen: false,
+        fieldErrors: {},
+        fieldWarnings: {},
+        accent: '#b77fd6',
+        justMoved: null,
+        dragging: false,
+        dropTarget: false,
+        onPatch: () => {},
+        onMove: () => {},
+        onDuplicate: () => {},
+        onDelete: () => {},
+        onDragPointerDown: () => {},
+        onDragPointerMove: () => {},
+        onDragFinish: () => {},
+        onDragKeyDown: () => {},
+      }),
+    )
+    expect(html).toContain('class="screen-color-tab"')
+    expect(html).toContain('title="Click to pick screen color"')
+    expect(html).not.toContain('\u2014')
+  })
+
+  it('round 7: manual color wins over the automatic palette, invalid colors fall back, and reset omits color', async () => {
+    const { normalizeScreenColor, screenAccent, screenAccentFor } = await import('./screenMotion')
+    expect(normalizeScreenColor(' #B77FD6 ')).toBe('#b77fd6')
+    expect(normalizeScreenColor('purple')).toBeNull()
+    expect(screenAccentFor({ uid: 'u1', color: '#B77FD6' }, 0)).toBe('#b77fd6')
+    expect(screenAccentFor({ uid: 'u1', color: 'nope' }, 0)).toBe(screenAccent('u1', 0))
+    expect(screenAccentFor({ uid: 'u1' }, 0)).toBe(screenAccent('u1', 0))
+
+    const config = { ...showWith([{ uid: 'u1', id: 'SCR01', resolution: '1920x1080', color: '#B77FD6' }]) }
+    expect(buildConfigPayload(config).screens[0].color).toBe('#b77fd6')
+    const reset = { ...config, screens: config.screens.map((s) => ({ ...s, color: undefined })) }
+    expect('color' in buildConfigPayload(reset).screens[0]).toBe(false)
+  })
+})

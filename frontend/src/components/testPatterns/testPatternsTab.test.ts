@@ -23,6 +23,8 @@ import {
   setGroupUseDefaults,
   setScreenStyle,
   setScreenType,
+  blendFitWarnings,
+  updateScreenBlend,
   updateScreenGroupOverride,
   updateShowDefaultGroup,
   type ScreenDraft,
@@ -106,7 +108,8 @@ describe('testPatternState helpers', () => {
     expect(blended.blend).toEqual({
       displays: { cols: 2, rows: 1 },
       display_resolution: '1920x1080',
-      overlap: { x: 200, y: 0 },
+      // 2 x 1920 on a 1920-wide screen -> overlap fitted to 1920
+      overlap: { x: 1920, y: 0 },
     })
 
     const plain: ScreenDraft = { id: 'SCR02', resolution: '1920x1080' }
@@ -277,6 +280,57 @@ describe('buildConfigPayload test-pattern preservation', () => {
     expect(payload.screens[1].panel_resolution).toBe('192x192')
     expect(payload.screens[1].test_pattern?.style).toBe('led_gray')
   })
+
+  it('fits blend overlap to an 8640x1080 screen with 5 x 1 projectors at 1920x1080 (overlap_x = 240)', () => {
+    const screen: ScreenDraft = { id: 'SCR02', resolution: '8640x1080', screen_type: 'projection' }
+    const blended = setScreenStyle(screen, 'projection_blend')
+    const fiveWide = updateScreenBlend(blended, { displays: { cols: 5, rows: 1 } })
+    expect(fiveWide.blend?.overlap).toEqual({ x: 240, y: 0 })
+    expect(fiveWide.resolution).toBe('8640x1080')
+    expect(computeBlendCanvasResolution(fiveWide.blend)?.text).toBe('8640x1080')
+    expect(blendFitWarnings(fiveWide)).toEqual([])
+
+    const direct = setScreenStyle(
+      { ...screen, blend: { displays: { cols: 5, rows: 1 }, display_resolution: '1920x1080', overlap: { x: 200, y: 0 } } },
+      'projection_blend',
+    )
+    expect(direct.blend?.overlap?.x).toBe(240)
+
+    // Manual overlap edit is kept and reported as a mismatch
+    const manual = updateScreenBlend(fiveWide, { overlap: { x: 200, y: 0 } })
+    expect(manual.blend?.overlap?.x).toBe(200)
+    expect(blendFitWarnings(manual).join(' ')).toContain('8800')
+
+    // Projectors too small to cover the canvas
+    const tooSmall = updateScreenBlend(fiveWide, { displays: { cols: 4, rows: 1 } })
+    expect(tooSmall.blend?.overlap?.x).toBe(0)
+    expect(blendFitWarnings(tooSmall).join(' ')).toContain("can't cover")
+  })
+
+  it('clears the blend layout when switching away from blended projection', () => {
+    const blended = setScreenStyle(
+      { id: 'SCR02', resolution: '8640x1080', screen_type: 'projection' },
+      'projection_blend',
+    )
+    expect(blended.blend).toBeDefined()
+    for (const style of ['led_color', 'led_gray', 'projection'] as const) {
+      const next = setScreenStyle(blended, style)
+      expect(next.blend).toBeUndefined()
+      expect(next.test_pattern?.style).toBe(style)
+    }
+  })
+
+  it('seeds a per-screen override from the effective values on first edit', () => {
+    const base: ScreenDraft = { id: 'SCR01', resolution: '1920x1080' }
+    const edited = updateScreenGroupOverride(
+      base,
+      'info',
+      { display_name: false },
+      { ...DEFAULT_INFO_SETTINGS, size_percent: 150 },
+    )
+    expect(edited.test_pattern?.overrides?.info?.display_name).toBe(false)
+    expect(edited.test_pattern?.overrides?.info?.size_percent).toBe(150)
+  })
 })
 
 describe('PatternControlGroups SSR markup', () => {
@@ -368,7 +422,7 @@ describe('PatternControlGroups SSR markup', () => {
     expect(onHtml).toContain('Thickness must be between 1 and 1080 px.')
   })
 
-  it('renders Use show defaults switches in screen mode and omits them in defaults mode', () => {
+  it('never locks inherited controls and shows Reset to defaults only for overridden sections', () => {
     const screenHtml = renderToStaticMarkup(
       createElement(PatternControlGroups, {
         mode: 'screen',
@@ -387,8 +441,32 @@ describe('PatternControlGroups SSR markup', () => {
         onChangeLedGray: noop,
       }),
     )
-    expect(screenHtml).toContain('Use show defaults')
+    // Inheriting show defaults: no lock toggle, no disabled controls, no reset button
+    expect(screenHtml).not.toContain('Use show defaults')
+    expect(screenHtml).not.toContain('Reset to defaults')
+    expect(screenHtml).not.toContain('disabled=""')
+    expect(screenHtml).not.toContain('tp-group-inherited')
     expect(screenHtml).toContain('LED gray')
+
+    const overriddenHtml = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'screen',
+        style: 'led_gray',
+        info: DEFAULT_INFO_SETTINGS,
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: DEFAULT_HORIZONTAL_LINE_SETTINGS,
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        isUsingDefaults: (group) => group !== 'layers',
+        onToggleUseDefaults: noop,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+      }),
+    )
+    expect(overriddenHtml.split('Reset to defaults').length - 1).toBe(1)
 
     const defaultsHtml = renderToStaticMarkup(
       createElement(PatternControlGroups, {
@@ -456,8 +534,8 @@ describe('TestPatternsTab SSR markup', () => {
     expect(html).toContain('SCR01')
     expect(html).toContain('LED · gray')
     expect(html).toContain('Blended 2×1')
-    expect(html).toContain('Export test pattern for SCR01')
-    expect(html).toContain('Export test pattern for SCR02')
+    expect(html).toContain('Export SCR01 test pattern PNG')
+    expect(html).toContain('Export SCR02 test pattern PNG')
   })
 
   it('renders Blend layout and Set resolution from blend layout button when selected screen is blended', () => {

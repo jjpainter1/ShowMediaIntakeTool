@@ -40,7 +40,9 @@ const ToggleSwitch = ({
     className={`tp-switch ${checked ? 'tp-switch-on' : ''} ${disabled ? 'tp-switch-disabled' : ''}`}
     onClick={() => !disabled && onChange(!checked)}
   >
-    <span className="tp-switch-thumb" />
+    <span className="tp-switch-track" aria-hidden="true">
+      <span className="tp-switch-thumb" />
+    </span>
     <span className="tp-switch-label">{label}</span>
   </button>
 )
@@ -60,12 +62,15 @@ const GroupHeader = ({
 }) => (
   <div className="tp-group-header">
     <h3>{title}</h3>
-    {mode === 'screen' && overrideGroupKey && (
-      <ToggleSwitch
-        label="Use show defaults"
-        checked={Boolean(usingDefaults)}
-        onChange={(useDefaults) => onToggleUseDefaults?.(overrideGroupKey, useDefaults)}
-      />
+    {mode === 'screen' && overrideGroupKey && usingDefaults === false && (
+      <button
+        type="button"
+        className="tp-reset-defaults"
+        title="Go back to the show defaults for this section"
+        onClick={() => onToggleUseDefaults?.(overrideGroupKey, true)}
+      >
+        Reset to defaults
+      </button>
     )}
   </div>
 )
@@ -186,14 +191,12 @@ export const PatternControlGroups = ({
           onToggleUseDefaults={onToggleUseDefaults}
         />
         <div
-          className={`tp-group-body ${
-            getInherited('info') ? 'tp-group-inherited' : ''
-          }`}
+          className="tp-group-body"
         >
           <ToggleSwitch
             label="Show info block"
             checked={info.enabled}
-            disabled={getInherited('info')}
+
             onChange={(enabled) => onChangeInfo({ enabled })}
           />
           <div
@@ -218,7 +221,7 @@ export const PatternControlGroups = ({
                 onChange={(checked) =>
                   onChangeInfo({ [item.key]: checked } as Partial<PatternInfoSettings>)
                 }
-                disabled={!info.enabled || getInherited('info')}
+                disabled={!info.enabled}
               />
             ))}
 
@@ -235,7 +238,7 @@ export const PatternControlGroups = ({
                 onChange={(e) =>
                   onChangeInfo({ size_percent: Number(e.target.value) })
                 }
-                disabled={!info.enabled || getInherited('info')}
+                disabled={!info.enabled}
               />
               <span className="tp-size-value">{info.size_percent}%</span>
             </div>
@@ -254,9 +257,7 @@ export const PatternControlGroups = ({
           onToggleUseDefaults={onToggleUseDefaults}
         />
         <div
-          className={`tp-group-body ${
-            getInherited('layers') ? 'tp-group-inherited' : ''
-          }`}
+          className="tp-group-body"
         >
           {[
             { key: 'panel_labels', label: 'Panel labels' },
@@ -273,7 +274,6 @@ export const PatternControlGroups = ({
               onChange={(checked) =>
                 onChangeLayers({ [item.key]: checked } as Partial<PatternLayerSettings>)
               }
-              disabled={getInherited('layers')}
             />
           ))}
         </div>
@@ -289,14 +289,11 @@ export const PatternControlGroups = ({
           onToggleUseDefaults={onToggleUseDefaults}
         />
         <div
-          className={`tp-group-body ${
-            getInherited('horizontal_line') ? 'tp-group-inherited' : ''
-          }`}
+          className="tp-group-body"
         >
           <ToggleSwitch
             label="Show horizontal line"
             checked={horizontalLine.enabled}
-            disabled={getInherited('horizontal_line')}
             onChange={(enabled) => onChangeHorizontalLine({ enabled })}
           />
 
@@ -312,7 +309,6 @@ export const PatternControlGroups = ({
                   onChange={(e) =>
                     onChangeHorizontalLine({ color: e.target.value })
                   }
-                  disabled={getInherited('horizontal_line')}
                   aria-label="Horizontal line color picker"
                 />
                 <input
@@ -323,7 +319,6 @@ export const PatternControlGroups = ({
                     onChangeHorizontalLine({ color: e.target.value })
                   }
                   placeholder="#RRGGBB"
-                  disabled={getInherited('horizontal_line')}
                   aria-label="Horizontal line hex code"
                 />
                 <div className="tp-swatch-row">
@@ -340,7 +335,6 @@ export const PatternControlGroups = ({
                       onClick={() =>
                         onChangeHorizontalLine({ color: swatch.color })
                       }
-                      disabled={getInherited('horizontal_line')}
                       aria-label={swatch.label}
                       title={swatch.label}
                     />
@@ -364,7 +358,6 @@ export const PatternControlGroups = ({
                       thickness_px: Number(e.target.value),
                     })
                   }
-                  disabled={getInherited('horizontal_line')}
                 />
                 <input
                   id="hline-thickness-slider"
@@ -378,7 +371,6 @@ export const PatternControlGroups = ({
                       thickness_px: Number(e.target.value),
                     })
                   }
-                  disabled={getInherited('horizontal_line')}
                 />
                 <FieldError message={fieldErrors?.['horizontal_line.thickness_px']} />
               </div>
@@ -398,7 +390,6 @@ export const PatternControlGroups = ({
                       y_percent: Number(e.target.value),
                     })
                   }
-                  disabled={getInherited('horizontal_line')}
                 />
                 <input
                   id="hline-ypos-number"
@@ -412,7 +403,6 @@ export const PatternControlGroups = ({
                       y_percent: Number(e.target.value),
                     })
                   }
-                  disabled={getInherited('horizontal_line')}
                 />
                 <FieldError message={fieldErrors?.['horizontal_line.y_percent']} />
               </div>
@@ -432,7 +422,6 @@ export const PatternControlGroups = ({
                   onClick={() =>
                     onChangeHorizontalLine({ above_info_block: false })
                   }
-                  disabled={getInherited('horizontal_line')}
                 >
                   Below info block
                 </button>
@@ -445,7 +434,6 @@ export const PatternControlGroups = ({
                   onClick={() =>
                     onChangeHorizontalLine({ above_info_block: true })
                   }
-                  disabled={getInherited('horizontal_line')}
                 >
                   On top of info block
                 </button>
@@ -464,11 +452,11 @@ export const PatternControlGroups = ({
             title={mode === 'defaults' ? 'Projection options' : 'Style options — Projection'}
             overrideGroupKey="projection"
             mode={mode}
+            usingDefaults={getInherited('projection')}
+            onToggleUseDefaults={onToggleUseDefaults}
           />
           <div
-            className={`tp-group-body ${
-              getInherited('projection') ? 'tp-group-inherited' : ''
-            }`}
+            className="tp-group-body"
           >
             <label htmlFor="projection-square-size">Square size (px)</label>
             <input
@@ -480,7 +468,6 @@ export const PatternControlGroups = ({
               onChange={(e) =>
                 onChangeProjection({ square_px: Number(e.target.value) })
               }
-              disabled={getInherited('projection')}
             />
             <FieldError message={fieldErrors?.['projection.square_px']} />
           </div>
@@ -493,11 +480,11 @@ export const PatternControlGroups = ({
             title={mode === 'defaults' ? 'LED gray options' : 'Style options — LED gray'}
             overrideGroupKey="led_gray"
             mode={mode}
+            usingDefaults={getInherited('led_gray')}
+            onToggleUseDefaults={onToggleUseDefaults}
           />
           <div
-            className={`tp-group-body ${
-              getInherited('led_gray') ? 'tp-group-inherited' : ''
-            }`}
+            className="tp-group-body"
           >
             {/* Color pickers */}
             {([
@@ -515,7 +502,6 @@ export const PatternControlGroups = ({
                   onChangeLedGray({ [item.key]: value } as Partial<PatternLedGraySettings>)
                 }
                 errorKey={`led_gray.${item.key}`}
-                disabled={getInherited('led_gray')}
               />
             ))}
 
@@ -531,7 +517,6 @@ export const PatternControlGroups = ({
                 onChange={(e) =>
                   onChangeLedGray({ grid_line_px: Number(e.target.value) })
                 }
-                disabled={getInherited('led_gray')}
               />
               <FieldError message={fieldErrors?.['led_gray.grid_line_px']} />
             </div>
@@ -548,7 +533,6 @@ export const PatternControlGroups = ({
                 onChange={(e) =>
                   onChangeLedGray({ crosshair_px: Number(e.target.value) })
                 }
-                disabled={getInherited('led_gray')}
               />
               <FieldError message={fieldErrors?.['led_gray.crosshair_px']} />
             </div>
@@ -578,7 +562,6 @@ export const PatternControlGroups = ({
                     }
                   }
                 }}
-                disabled={getInherited('led_gray')}
               />
               <FieldError message={fieldErrors?.['led_gray.crosshair_length_px']} />
             </div>

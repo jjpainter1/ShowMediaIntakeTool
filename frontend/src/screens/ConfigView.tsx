@@ -1023,7 +1023,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
   const perScreenOutput = isPerScreenOutput(config)
 
   return (
-    <div className="config">
+    <div
+      className={`config${activeTab === 'test_patterns' ? ' config-test-patterns-wide' : ''}`}
+    >
       <header className="config-header">
         <div>
           <h1>Edit Show Configuration</h1>

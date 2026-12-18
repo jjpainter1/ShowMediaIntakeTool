@@ -9,6 +9,7 @@ import { PatternControlGroups } from './PatternControlGroups'
 import { useTestPatternCheck } from './useTestPatternCheck'
 import {
   applyBlendResolutionToScreen,
+  blendFitWarnings,
   computeBlendCanvasResolution,
   DEFAULT_BLEND_LAYOUT,
   effectiveScreenStyle,
@@ -19,17 +20,22 @@ import {
   parseWxH,
   resolvedScreenSettings,
   resolvedShowDefaults,
-  SCREEN_TYPE_OPTIONS,
   screenStyleBadge,
   setGroupUseDefaults,
   setScreenStyle,
-  setScreenType,
   STYLE_OPTIONS,
+  updateScreenBlend,
   updateScreenGroupOverride,
   updateShowDefaultGroup,
   type OverrideGroupKey,
   type ScreenDraft,
 } from './testPatternState'
+
+const SCREEN_TYPE_LABELS: Record<string, string> = {
+  led: 'LED',
+  projection: 'Projection',
+  display: 'Display',
+}
 
 export type TestPatternsTabProps = {
   showPath: string
@@ -112,6 +118,11 @@ export function TestPatternsTab({
   const activeScreenType = selectedScreen ? effectiveScreenType(selectedScreen) : 'display'
   const showPanelSize =
     activeScreenType === 'led' || activeStyle === 'led_color' || activeStyle === 'led_gray'
+  // On a non-LED screen the panel size only sets the grid squares, so say so.
+  const panelIsLed = activeScreenType === 'led'
+  const panelSizeLabel = panelIsLed ? 'Panel size (px)' : 'Grid / Tile size (px)'
+  const panelCountNoun = panelIsLed ? 'panels' : 'tiles'
+  const screenTypeLabel = SCREEN_TYPE_LABELS[activeScreenType] ?? activeScreenType
 
   const panelDims = parseWxH(selectedScreen?.panel_resolution) ?? { w: 192, h: 192 }
   const derivedPanels = selectedChecked?.derived?.panels as
@@ -121,26 +132,14 @@ export function TestPatternsTab({
   const blendLayout = selectedScreen?.blend ?? DEFAULT_BLEND_LAYOUT
   const blendDisplayDims = parseWxH(blendLayout.display_resolution) ?? { w: 1920, h: 1080 }
   const derivedBlendCanvas = computeBlendCanvasResolution(blendLayout)
+  const blendWarnings = selectedScreen ? blendFitWarnings(selectedScreen) : []
   const blendMatchesResolution = Boolean(
     derivedBlendCanvas &&
       selectedScreen?.resolution?.trim().toLowerCase() === derivedBlendCanvas.text.toLowerCase(),
   )
 
-  function updateBlend(patch: Partial<typeof DEFAULT_BLEND_LAYOUT>) {
-    updateSelectedScreen((s) => {
-      const current = s.blend ?? {
-        displays: { ...DEFAULT_BLEND_LAYOUT.displays },
-        display_resolution: DEFAULT_BLEND_LAYOUT.display_resolution,
-        overlap: { x: 200, y: 0 },
-      }
-      return {
-        ...s,
-        blend: {
-          ...current,
-          ...patch,
-        },
-      }
-    })
+  function updateBlend(patch: Parameters<typeof updateScreenBlend>[1]) {
+    updateSelectedScreen((s) => updateScreenBlend(s, patch))
   }
 
   return (
@@ -232,15 +231,23 @@ export function TestPatternsTab({
                     <button
                       type="button"
                       className="tp-row-export"
-                      title={screenId ? `Export ${screenId}` : 'Set a screen ID to export'}
-                      aria-label={`Export test pattern for ${screenId || 'untitled screen'}`}
+                      title={
+                        screenId
+                          ? `Export ${screenId} test pattern PNG`
+                          : 'Set a screen ID to export'
+                      }
+                      aria-label={
+                        screenId
+                          ? `Export ${screenId} test pattern PNG`
+                          : 'Export test pattern for untitled screen'
+                      }
                       disabled={exporter.running || !screenId}
                       onClick={(e) => {
                         e.stopPropagation()
                         exporter.exportScreens([screenId])
                       }}
                     >
-                      ⤓
+                      Export
                     </button>
                   </div>
                 )
@@ -321,32 +328,24 @@ export function TestPatternsTab({
                 <div className="tp-type-panel-row">
                   <div className="tp-field-block">
                     <span className="tp-field-label">Screen type</span>
-                    <div className="tp-segmented" role="group" aria-label="Screen type">
-                      {SCREEN_TYPE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`tp-seg-btn${activeScreenType === opt.value ? ' tp-seg-btn-active' : ''}`}
-                          aria-pressed={activeScreenType === opt.value}
-                          onClick={() =>
-                            updateSelectedScreen((s) => setScreenType(s, opt.value))
-                          }
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <span
+                      className="tp-type-badge"
+                      title="Screen type is set on the Screens tab"
+                    >
+                      {screenTypeLabel}
+                    </span>
+                    <span className="tp-type-hint">Set on the Screens tab</span>
                   </div>
 
                   {showPanelSize && (
                     <div className="tp-field-block">
-                      <span className="tp-field-label">Panel size (px)</span>
+                      <span className="tp-field-label">{panelSizeLabel}</span>
                       <div className="tp-panel-size-inputs">
                         <input
                           type="number"
                           min={1}
                           step={1}
-                          aria-label="Panel width in pixels"
+                          aria-label={panelIsLed ? 'Panel width in pixels' : 'Grid tile width in pixels'}
                           value={panelDims.w}
                           onChange={(e) => {
                             const w = Number(e.target.value)
@@ -363,7 +362,7 @@ export function TestPatternsTab({
                           type="number"
                           min={1}
                           step={1}
-                          aria-label="Panel height in pixels"
+                          aria-label={panelIsLed ? 'Panel height in pixels' : 'Grid tile height in pixels'}
                           value={panelDims.h}
                           onChange={(e) => {
                             const h = Number(e.target.value)
@@ -377,7 +376,7 @@ export function TestPatternsTab({
                         />
                         {derivedPanels?.cols && derivedPanels?.rows && (
                           <span className="tp-derived-readout">
-                            {derivedPanels.cols} × {derivedPanels.rows} panels
+                            {derivedPanels.cols} × {derivedPanels.rows} {panelCountNoun}
                           </span>
                         )}
                       </div>
@@ -500,17 +499,31 @@ export function TestPatternsTab({
                       />
                     </label>
                   </div>
+                  {blendWarnings.length > 0 && (
+                    <div className="tp-blend-warnings" role="status">
+                      {blendWarnings.map((w) => (
+                        <div key={w} className="tp-field-warning">
+                          {w}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="tp-blend-actions">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      disabled={!derivedBlendCanvas || blendMatchesResolution}
-                      onClick={() => updateSelectedScreen(applyBlendResolutionToScreen)}
-                    >
-                      Set resolution from blend layout
-                    </button>
-                    {blendMatchesResolution && (
-                      <span className="tp-blend-synced">Matches screen resolution</span>
+                    {derivedBlendCanvas && blendMatchesResolution ? (
+                      <span className="tp-blend-synced">
+                        Overlap is fitted to the screen resolution ({selectedScreen.resolution})
+                      </span>
+                    ) : (
+                      derivedBlendCanvas &&
+                      selectedScreen.resolution?.trim() && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => updateSelectedScreen(applyBlendResolutionToScreen)}
+                        >
+                          Set resolution from blend layout
+                        </button>
+                      )
                     )}
                   </div>
                   {(fieldErrors['blend'] ||
@@ -544,21 +557,21 @@ export function TestPatternsTab({
                 isUsingDefaults={(group) => isGroupUsingDefaults(selectedScreen, group)}
                 onToggleUseDefaults={handleToggleUseDefaults}
                 onChangeInfo={(patch) =>
-                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'info', patch))
+                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'info', patch, selectedResolved.info))
                 }
                 onChangeLayers={(patch) =>
-                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'layers', patch))
+                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'layers', patch, selectedResolved.layers))
                 }
                 onChangeHorizontalLine={(patch) =>
                   updateSelectedScreen((s) =>
-                    updateScreenGroupOverride(s, 'horizontal_line', patch),
+                    updateScreenGroupOverride(s, 'horizontal_line', patch, selectedResolved.horizontal_line),
                   )
                 }
                 onChangeProjection={(patch) =>
-                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'projection', patch))
+                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'projection', patch, selectedResolved.projection))
                 }
                 onChangeLedGray={(patch) =>
-                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'led_gray', patch))
+                  updateSelectedScreen((s) => updateScreenGroupOverride(s, 'led_gray', patch, selectedResolved.led_gray))
                 }
                 fieldErrors={fieldErrors}
               />

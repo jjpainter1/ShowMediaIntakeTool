@@ -3882,3 +3882,162 @@ code {
   transform: scale(1.1);
   box-shadow: 0 0 0 3px rgba(124, 196, 234, 0.35);
 }
+
+/* --- Test Patterns live-testing fixes (Dec 18) --- */
+
+/* Use the full window width while the Test Patterns tab is open. */
+.config.config-test-patterns-wide {
+  max-width: none;
+  width: 100%;
+}
+
+/* Dark-theme base for every button in the tab so browser-default white
+   <button> styling never bleeds through. More specific rules below win. */
+.test-patterns-tab :where(button) {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  background-color: var(--tp-card-bg);
+  color: var(--tp-text);
+  border: 1px solid var(--tp-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.test-patterns-tab :where(button):disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.test-patterns-tab .btn-primary {
+  background-color: #2f6f9f;
+  border-color: #3d84b8;
+  color: #fff;
+}
+
+.tp-screen-list {
+  align-self: start;
+}
+
+.tp-screen-row-main {
+  background-color: transparent;
+  border: none;
+  color: var(--tp-text);
+  text-align: left;
+  padding: 0;
+  cursor: pointer;
+}
+
+.test-patterns-tab .tp-screen-row-main {
+  background-color: transparent;
+  border: none;
+}
+
+.tp-row-export {
+  margin-left: 0.5rem;
+  padding: 0.25rem 0.6rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.test-patterns-tab .tp-row-export:hover:not(:disabled) {
+  border-color: var(--tp-accent-ui);
+  color: var(--tp-accent-ui);
+}
+
+.tp-switch {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--tp-text);
+}
+
+.test-patterns-tab .tp-switch {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.tp-switch-track {
+  display: inline-block;
+  flex-shrink: 0;
+  border: 1px solid var(--tp-border);
+  box-sizing: border-box;
+}
+
+.tp-reset-defaults {
+  margin-left: auto;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.72rem;
+  border-radius: 3px;
+  background-color: transparent;
+  border: 1px solid var(--tp-border);
+  color: var(--tp-muted);
+  cursor: pointer;
+}
+
+.test-patterns-tab .tp-reset-defaults {
+  background-color: transparent;
+  color: var(--tp-muted);
+}
+
+.test-patterns-tab .tp-reset-defaults:hover {
+  color: var(--tp-text);
+  border-color: var(--tp-accent-ui);
+}
+
+.tp-type-panel-row {
+  align-items: flex-start;
+}
+
+.tp-type-badge {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid var(--tp-border);
+  background-color: var(--tp-card-bg);
+  color: var(--tp-text);
+  font-size: 0.8rem;
+}
+
+.tp-type-hint {
+  color: var(--tp-muted);
+  font-size: 0.72rem;
+}
+
+.tp-blend-warnings {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 0.6rem;
+}
+
+.tp-field-warning {
+  color: var(--tp-warn);
+  font-size: 0.8rem;
+}
+
+/* Wide screens: preview on the left, settings groups on the right. */
+@media (min-width: 1500px) {
+  .tp-workspace {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+
+  .tp-screen-pane {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(380px, 1fr);
+    column-gap: 1.25rem;
+    align-items: start;
+  }
+
+  .tp-screen-pane > .tp-top-controls,
+  .tp-screen-pane > .tp-preview-shell,
+  .tp-screen-pane > .tp-blend-group {
+    grid-column: 1;
+  }
+
+  .tp-screen-pane > .tp-group {
+    grid-column: 2;
+  }
+}

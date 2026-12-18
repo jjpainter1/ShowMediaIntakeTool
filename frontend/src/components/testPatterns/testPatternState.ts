@@ -176,9 +176,13 @@ export function setGroupUseDefaults<K extends OverrideGroupKey>(
 export function updateScreenGroupOverride<K extends OverrideGroupKey>(
   screen: ScreenDraft,
   group: K,
-  patch: Partial<NonNullable<TestPatternSettings[K]>>
+  patch: Partial<NonNullable<TestPatternSettings[K]>>,
+  seedValue?: NonNullable<TestPatternSettings[K]>
 ): ScreenDraft {
   const prevOverrides = screen.test_pattern?.overrides ?? {}
+  // First edit while inheriting show defaults: seed the override from the
+  // effective values so the other fields in the group don't jump.
+  const base = prevOverrides[group] ?? (seedValue ? { ...seedValue } : {})
   return {
     ...screen,
     test_pattern: {
@@ -186,7 +190,7 @@ export function updateScreenGroupOverride<K extends OverrideGroupKey>(
       overrides: {
         ...prevOverrides,
         [group]: {
-          ...(prevOverrides[group] ?? {}),
+          ...base,
           ...patch,
         },
       },
@@ -240,10 +244,20 @@ export function setScreenStyle(screen: ScreenDraft, style: PatternStyle): Screen
       }
     }
     
+    newScreen.blend = fitBlendOverlapToScreen(newScreen, newScreen.blend)
+
     if (!newScreen.screen_type || newScreen.screen_type === 'led') {
       newScreen.screen_type = 'projection'
     }
-  } else if (style === 'led_color' || style === 'led_gray') {
+  } else {
+    // A blend layout is only valid with the Blended projection style, so drop it
+    // when switching away; otherwise validation fails and the preview freezes.
+    if (newScreen.blend !== undefined) {
+      delete newScreen.blend
+    }
+  }
+
+  if (style === 'led_color' || style === 'led_gray') {
     if (!newScreen.screen_type) {
       newScreen.screen_type = 'led'
     }
@@ -266,6 +280,95 @@ export function setScreenType(screen: ScreenDraft, screenType: ScreenType): Scre
   }
   
   return newScreen
+}
+
+
+/**
+ * The screen resolution is the source of truth for a blend: compute the overlap
+ * that makes cols x rows projectors of display_resolution cover exactly that
+ * canvas. Overlap is 0 on an axis with a single projector, and never negative.
+ */
+export function fitBlendOverlapToScreen(screen: ScreenDraft, blend: BlendLayout): BlendLayout {
+  const screenDims = parseWxH(screen.resolution)
+  const displayDims = parseWxH(blend.display_resolution)
+  if (!screenDims || !displayDims) return blend
+
+  const cols = blend.displays?.cols ?? DEFAULT_BLEND_LAYOUT.displays.cols
+  const rows = blend.displays?.rows ?? DEFAULT_BLEND_LAYOUT.displays.rows
+  const fit = (count: number, displaySize: number, screenSize: number) =>
+    count > 1 ? Math.max(0, Math.round((count * displaySize - screenSize) / (count - 1))) : 0
+
+  return {
+    ...blend,
+    overlap: {
+      x: fit(cols, displayDims.w, screenDims.w),
+      y: fit(rows, displayDims.h, screenDims.h),
+    },
+  }
+}
+
+export type BlendLayoutPatch = {
+  displays?: { cols: number; rows: number }
+  display_resolution?: string
+  overlap?: { x: number; y: number }
+}
+
+/**
+ * Apply a blend layout edit. Changing cols/rows/projector size re-fits the
+ * overlap to the screen resolution; editing the overlap itself is left as typed.
+ */
+export function updateScreenBlend(screen: ScreenDraft, patch: BlendLayoutPatch): ScreenDraft {
+  const current = screen.blend ?? {
+    displays: { ...DEFAULT_BLEND_LAYOUT.displays },
+    display_resolution: DEFAULT_BLEND_LAYOUT.display_resolution,
+    overlap: { ...(DEFAULT_BLEND_LAYOUT.overlap ?? { x: 200, y: 0 }) },
+  }
+  let next: BlendLayout = {
+    ...current,
+    ...patch,
+    displays: { ...current.displays, ...(patch.displays ?? {}) },
+    overlap: { ...(current.overlap ?? { x: 0, y: 0 }), ...(patch.overlap ?? {}) },
+  }
+  const refit = patch.displays !== undefined || patch.display_resolution !== undefined
+  if (refit && patch.overlap === undefined) {
+    next = fitBlendOverlapToScreen(screen, next)
+  }
+  return { ...screen, blend: next }
+}
+
+/** Plain-English warnings when the blend layout doesn't cover/match the screen. */
+export function blendFitWarnings(screen: ScreenDraft): string[] {
+  const blend = screen.blend
+  const screenDims = parseWxH(screen.resolution)
+  if (!blend || !screenDims) return []
+  const displayDims = parseWxH(blend.display_resolution)
+  if (!displayDims) return []
+  const cols = blend.displays?.cols ?? 1
+  const rows = blend.displays?.rows ?? 1
+  const warnings: string[] = []
+  const shortW = cols * displayDims.w < screenDims.w
+  const shortH = rows * displayDims.h < screenDims.h
+  if (shortW) {
+    warnings.push(
+      cols + ' × ' + displayDims.w + " px projectors can't cover the " + screenDims.w + ' px screen width.',
+    )
+  }
+  if (shortH) {
+    warnings.push(
+      rows + ' × ' + displayDims.h + " px projectors can't cover the " + screenDims.h + ' px screen height.',
+    )
+  }
+  const canvas = computeBlendCanvasResolution(blend)
+  if (canvas && (canvas.width !== screenDims.w || canvas.height !== screenDims.h)) {
+    const explainedByShortfall =
+      (shortW || shortH) && canvas.width <= screenDims.w && canvas.height <= screenDims.h
+    if (!explainedByShortfall) {
+      warnings.push(
+        'The blend layout makes a ' + canvas.width + ' × ' + canvas.height + ' px canvas, but this screen is ' + screenDims.w + ' × ' + screenDims.h + ' px.',
+      )
+    }
+  }
+  return warnings
 }
 
 export function computeBlendCanvasResolution(blend: BlendLayout | undefined): { width: number; height: number; text: string } | null {

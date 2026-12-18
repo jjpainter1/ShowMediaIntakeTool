@@ -488,7 +488,7 @@ def test_check_api() -> None:
     import subprocess
     import time
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         local = Path(tmp)
         port = _free_port()
         env = os.environ.copy()
@@ -552,6 +552,9 @@ def test_check_api() -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
     print("PASS  POST /api/test-patterns/check needs the token and answers in plain English")
 
 
@@ -678,7 +681,7 @@ def test_plan_and_export_api() -> None:
     import subprocess
     import time
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         local = Path(tmp) / "local"
         local.mkdir()
         show_root = write_show(base_config([
@@ -793,6 +796,9 @@ def test_plan_and_export_api() -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    pipe.close()
     print("PASS  POST /api/test-patterns/plan and PUT /items/{index} enforce auth, PNG checks, and plain overwrite")
 
 

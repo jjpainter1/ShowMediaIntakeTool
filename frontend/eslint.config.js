@@ -19,4 +19,41 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  // Isolation rule: src/test-patterns/ must stay self-contained (no outside or package imports).
+  {
+    files: ['src/test-patterns/*.{ts,tsx}'],
+    ignores: ['src/test-patterns/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./).*',
+              message:
+                'src/test-patterns/ must be self-contained with no external or outside-folder imports.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/test-patterns/*/*.{ts,tsx}'],
+    ignores: ['src/test-patterns/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./|\\.\\./(?!\\.\\./)).*',
+              message:
+                'src/test-patterns/ must be self-contained with no external or outside-folder imports.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ])

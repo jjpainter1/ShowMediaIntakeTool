@@ -103,7 +103,7 @@ scripts\npm-dev.cmd
 
 Runs the Python scripts registered in `scripts\run-tests.ps1` (filename parser, intake routing, media intake, config resilience, spec generator, screen editor, intake safety, runtime discovery, API smoke, CLI, media validation, and folder picker API). The runner points `LOCALAPPDATA` at a temporary directory. The API smoke test starts its own backend on an ephemeral port and does not bind port **18080** or read the developer profile. Frontend checks: `npm test` in `frontend` (vitest).
 
-Test pattern rules live in `modules/test_patterns.py` and are covered by `scripts\test_test_patterns.py`. The approved mockups, the feature spec, and shared conformance cases are in [docs/specs/test-patterns/](docs/specs/test-patterns/) and `docs/specs/fixtures/test_pattern_cases.json`.
+Test pattern rules live in `modules/test_patterns.py` (and PNG export/validation in `modules/test_pattern_export.py`), covered by `scripts\test_test_patterns.py`. The self-contained HTML5 Canvas renderer lives in `frontend/src/test-patterns/` (enforced by ESLint `no-restricted-imports` with no outside or package imports) and is cross-checked against `docs/specs/fixtures/test_pattern_cases.json` in Vitest. Approved mockups and the feature spec are in [docs/specs/test-patterns/](docs/specs/test-patterns/).
 
 Delivery-spec wording is defined in [docs/specs/spec-sheet-accuracy.md](docs/specs/spec-sheet-accuracy.md). `scripts\test_spec_generator.py` builds sample documents and reads the cell text back.
 
@@ -143,6 +143,8 @@ npm run dev
 | WS | `/api/intake/execute/ws` | Execute with live progress |
 | GET | `/api/system/pick-folder?title=` | Native folder picker |
 | POST | `/api/test-patterns/check` | Check and resolve test pattern settings for the editor's current values (`{ show_name, screens, test_patterns }`). Returns `{ ok, errors, warnings, folder, screens }`; each screen has its canvas, resolved settings, derived counts, info block text, file name, and `render` (`ok`, `warn_large`, `too_large`). Nothing is written to disk. |
+| POST | `/api/test-patterns/plan` | Re-validate screens, check existing PNGs in `Media\_REFERENCE\TestPatterns`, and store an in-memory export plan (15-min TTL, max 4 plans). Body: `{ path, show_name, screens, test_patterns, screen_ids?, on_exists }`. With `on_exists: "ask"` and existing files, returns `needs_decision: true` and `plan_id: null`. |
+| PUT | `/api/test-patterns/plan/{plan_id}/items/{index}` | Upload a rendered `image/png` raw body (streamed, 512 MB cap). Validates PNG signature, IHDR dimensions/depth/interlace, IEND framing, and path safety, then writes atomically via `.smit-part` + `os.replace` (plain overwrite when `on_exists: "replace"`, no `_replaced` folder). |
 
 CORS allows `http://localhost:1420` and Tauri origins (`http://tauri.localhost`).
 

@@ -555,6 +555,247 @@ def test_check_api() -> None:
     print("PASS  POST /api/test-patterns/check needs the token and answers in plain English")
 
 
+
+
+def _make_minimal_png(width: int, height: int, *, bit_depth: int = 8, color_type: int = 2, interlace: int = 0) -> bytes:
+    """Build a valid minimal PNG with stdlib struct + zlib (no Pillow)."""
+    import struct
+    import zlib
+
+    def chunk(ctype: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(ctype + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + ctype + data + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, bit_depth, color_type, 0, 0, interlace)
+    bpp = 3 if color_type == 2 else 4
+    raw = b"".join(b"\x00" + b"\x00" * (width * bpp) for _ in range(height))
+    idat = zlib.compress(raw)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+def _request(port: int, method: str, path: str, body: bytes | None, token: str | None, content_type: str = "application/json") -> tuple[int, str]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method)
+    if content_type:
+        req.add_header("Content-Type", content_type)
+    if token is not None:
+        req.add_header("X-SMIT-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8")
+
+
+def test_png_validation_and_path_safety() -> None:
+    from modules import test_pattern_export as tpe
+
+    good_png = _make_minimal_png(16, 8)
+    tpe.validate_png_bytes(good_png, 16, 8, "SCR01")
+
+    # Reject non-PNG magic bytes
+    for bad in (b"not a png at all" * 4, b"\x89PNG" + b"\x00" * 40):
+        try:
+            tpe.validate_png_bytes(bad, 16, 8, "SCR01")
+            raise AssertionError("expected PatternExportError")
+        except tpe.PatternExportError as exc:
+            assert "Nothing was saved." in str(exc)
+
+    # Reject dimension mismatch
+    try:
+        tpe.validate_png_bytes(good_png, 32, 8, "SCR01")
+        raise AssertionError("expected dimension error")
+    except tpe.PatternExportError as exc:
+        assert "The image sent is 16 x 8 but SCR01 should be 32 x 8. Nothing was saved." == str(exc)
+
+    # Reject truncated PNG missing IEND
+    try:
+        tpe.validate_png_bytes(good_png[:-12], 16, 8, "SCR01")
+        raise AssertionError("expected missing IEND error")
+    except tpe.PatternExportError as exc:
+        assert "Nothing was saved." in str(exc)
+
+    # Reject bad bit depth / interlace
+    for bad_png in (_make_minimal_png(8, 8, bit_depth=16), _make_minimal_png(8, 8, interlace=1)):
+        try:
+            tpe.validate_png_bytes(bad_png, 8, 8, "SCR01")
+            raise AssertionError("expected format error")
+        except tpe.PatternExportError as exc:
+            assert "Nothing was saved." in str(exc)
+
+    # Path traversal and symlink escape checks
+    root = write_show(base_config([{"id": "SCR01", "name": "Left", "resolution": "16x8"}]))
+    folder = tpe.resolve_output_folder(root)
+    for bad_name in ("../escape.png", "sub/a.png", "a\\b.png", "notpng.txt"):
+        try:
+            tpe.verify_target_file_inside_folder(folder, bad_name)
+            raise AssertionError(f"expected traversal refusal for {bad_name}")
+        except tpe.PatternExportError as exc:
+            assert "Nothing was saved." in str(exc)
+
+    # Plain overwrite vs refusal, and NO _replaced folder
+    res1 = tpe.write_pattern_png(folder, "SCR01_Demo_TestPattern_16x8.png", good_png, 16, 8, "SCR01", allow_overwrite=False)
+    assert res1["replaced"] is False
+    assert (folder / "SCR01_Demo_TestPattern_16x8.png").is_file()
+
+    # Refuses silent overwrite when allow_overwrite=False
+    try:
+        tpe.write_pattern_png(folder, "SCR01_Demo_TestPattern_16x8.png", good_png, 16, 8, "SCR01", allow_overwrite=False)
+        raise AssertionError("expected overwrite refusal")
+    except tpe.PatternExportError as exc:
+        assert "Nothing was saved." in str(exc)
+
+    # Plain overwrite when allow_overwrite=True (NO _replaced folder)
+    good_png_rgba = _make_minimal_png(16, 8, color_type=6)
+    res2 = tpe.write_pattern_png(folder, "SCR01_Demo_TestPattern_16x8.png", good_png_rgba, 16, 8, "SCR01", allow_overwrite=True)
+    assert res2["replaced"] is True
+    assert not (folder / "_replaced").exists()
+    assert (folder / "SCR01_Demo_TestPattern_16x8.png").read_bytes() == good_png_rgba
+
+    # Symlink escape test (when OS allows symlinks)
+    outside = Path(tempfile.mkdtemp(prefix="smit_outside_"))
+    sym_show = write_show(base_config([{"id": "SCR01", "name": "Left", "resolution": "16x8"}]))
+    (sym_show / "Media" / "_REFERENCE").mkdir(parents=True, exist_ok=True)
+    try:
+        (sym_show / "Media" / "_REFERENCE" / "TestPatterns").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pass
+    else:
+        try:
+            tpe.resolve_output_folder(sym_show)
+            raise AssertionError("expected symlink escape refusal")
+        except tpe.PatternExportError as exc:
+            assert "That folder points outside the show. Nothing was saved." == str(exc)
+
+    print("PASS  PNG validation, path traversal, symlink escape, and plain overwrite checks")
+
+
+def test_plan_and_export_api() -> None:
+    """End-to-end plan + PUT PNG upload against a private backend (no httpx)."""
+    import os
+    import subprocess
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "local"
+        local.mkdir()
+        show_root = write_show(base_config([
+            {"id": "SCR01", "name": "Main Wall", "resolution": "32x16", "screen_type": "led", "panel_resolution": "16x16"},
+        ]))
+        port = _free_port()
+        env = os.environ.copy()
+        env["LOCALAPPDATA"] = str(local)
+        env["SMIT_PORT"] = str(port)
+        env["PYTHONPATH"] = str(ROOT)
+        kwargs: dict = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "backend.serve"],
+            cwd=str(ROOT),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **kwargs,
+        )
+        try:
+            runtime = local / "ShowMediaIntakeTool" / "runtime.json"
+            deadline = time.time() + 20
+            info: dict = {}
+            while time.time() < deadline:
+                if runtime.is_file():
+                    try:
+                        info = json.loads(runtime.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        info = {}
+                    if info.get("port") and info.get("token"):
+                        break
+                time.sleep(0.05)
+            assert info.get("token"), "backend did not start"
+            token = info["token"]
+
+            plan_payload = {
+                "path": str(show_root),
+                "show_name": "DemoShowTemplate",
+                "screens": [{"id": "SCR01", "name": "Main Wall", "resolution": "32x16", "screen_type": "led", "panel_resolution": "16x16"}],
+                "on_exists": "ask",
+            }
+            # Auth required
+            status, _ = _request(port, "POST", "/api/test-patterns/plan", json.dumps(plan_payload).encode(), None)
+            assert status == 401, status
+
+            # Plan fresh show -> writable plan_id
+            status, text = _request(port, "POST", "/api/test-patterns/plan", json.dumps(plan_payload).encode(), token)
+            assert status == 200, text
+            plan = json.loads(text)
+            assert plan["needs_decision"] is False
+            assert plan["plan_id"]
+            plan_id = plan["plan_id"]
+
+            # Bad magic bytes rejected
+            status, text = _request(port, "PUT", f"/api/test-patterns/plan/{plan_id}/items/0", b"NOT_A_PNG", token, "image/png")
+            assert status == 400, (status, text)
+            assert "Nothing was saved." in text
+
+            # Wrong dimensions rejected
+            wrong_png = _make_minimal_png(16, 16)
+            status, text = _request(port, "PUT", f"/api/test-patterns/plan/{plan_id}/items/0", wrong_png, token, "image/png")
+            assert status == 400, (status, text)
+            assert "Nothing was saved." in text
+
+            # Valid PNG succeeds
+            good_png = _make_minimal_png(32, 16)
+            status, text = _request(port, "PUT", f"/api/test-patterns/plan/{plan_id}/items/0", good_png, token, "image/png")
+            assert status == 200, (status, text)
+            saved = json.loads(text)
+            assert saved["file"] == "SCR01_DemoShowTemplate_TestPattern_32x16.png"
+            assert saved["replaced"] is False
+            out_file = show_root / "Media" / "_REFERENCE" / "TestPatterns" / saved["file"]
+            assert out_file.read_bytes() == good_png
+
+            # Re-uploading same plan item refused
+            status, text = _request(port, "PUT", f"/api/test-patterns/plan/{plan_id}/items/0", good_png, token, "image/png")
+            assert status == 400, (status, text)
+
+            # Planning again with on_exists="ask" reports existing file & no plan_id
+            status, text = _request(port, "POST", "/api/test-patterns/plan", json.dumps(plan_payload).encode(), token)
+            assert status == 200, text
+            ask_plan = json.loads(text)
+            assert ask_plan["needs_decision"] is True
+            assert ask_plan["plan_id"] is None
+            assert ask_plan["existing_files"] == ["SCR01_DemoShowTemplate_TestPattern_32x16.png"]
+
+            # Planning with on_exists="replace" performs plain overwrite (no _replaced folder)
+            replace_payload = dict(plan_payload, on_exists="replace")
+            status, text = _request(port, "POST", "/api/test-patterns/plan", json.dumps(replace_payload).encode(), token)
+            assert status == 200, text
+            rep_plan = json.loads(text)
+            assert rep_plan["needs_decision"] is False
+            new_png = _make_minimal_png(32, 16, color_type=6)
+            status, text = _request(
+                port,
+                "PUT",
+                f"/api/test-patterns/plan/{rep_plan['plan_id']}/items/0",
+                new_png,
+                token,
+                "image/png",
+            )
+            assert status == 200, (status, text)
+            assert json.loads(text)["replaced"] is True
+            assert out_file.read_bytes() == new_png
+            assert not (out_file.parent / "_replaced").exists()
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    print("PASS  POST /api/test-patterns/plan and PUT /items/{index} enforce auth, PNG checks, and plain overwrite")
+
+
 def main() -> None:
     test_defaults_and_merge()
     test_default_styles()
@@ -567,6 +808,8 @@ def main() -> None:
     test_load_is_permissive()
     test_check()
     test_check_api()
+    test_png_validation_and_path_safety()
+    test_plan_and_export_api()
     print("All test pattern tests passed.")
 
 

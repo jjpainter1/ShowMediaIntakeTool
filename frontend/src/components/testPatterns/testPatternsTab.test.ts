@@ -1,0 +1,510 @@
+import { describe, expect, it } from 'vitest'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { buildConfigPayload } from '../../lib/configValidation'
+import type { ShowConfigData, TestPatternScreenResult } from '../../lib/api'
+import { PatternControlGroups } from './PatternControlGroups'
+import { TestPatternsTab } from './TestPatternsTab'
+import {
+  applyBlendResolutionToScreen,
+  computeBlendCanvasResolution,
+  DEFAULT_HORIZONTAL_LINE_SETTINGS,
+  DEFAULT_INFO_SETTINGS,
+  DEFAULT_LAYER_SETTINGS,
+  DEFAULT_LED_GRAY_SETTINGS,
+  DEFAULT_PROJECTION_SETTINGS,
+  effectiveScreenStyle,
+  fieldErrorsForScreen,
+  HORIZONTAL_LINE_SWATCHES,
+  isGroupUsingDefaults,
+  resolvedScreenSettings,
+  resolvedShowDefaults,
+  screenStyleBadge,
+  setGroupUseDefaults,
+  setScreenStyle,
+  setScreenType,
+  updateScreenGroupOverride,
+  updateShowDefaultGroup,
+  type ScreenDraft,
+} from './testPatternState'
+
+function makeBaseConfig(overrides: Partial<ShowConfigData> = {}): ShowConfigData {
+  return {
+    schema_version: 2,
+    preset: 'custom',
+    show_name: 'Mansion Gala',
+    show_date: '2026-12-18',
+    operator: { name: 'JJ Painter', email: 'jj@example.com', company_name: 'Prestige AV' },
+    expected_specs: {
+      framerate: 30,
+      color_space: 'bt709',
+      color_range: 'tv',
+      audio_sample_rate: 48000,
+      audio_channels: 2,
+    },
+    expected_codecs: ['prores'],
+    preferred_codecs: ['prores'],
+    screens: [],
+    validation_strictness: { resolution: 'strict' },
+    intake: { mode: 'routed' },
+    output_specs: { mode: 'uniform' },
+    delivery: {},
+    filename_convention: { enabled: false },
+    ...overrides,
+  }
+}
+
+describe('testPatternState helpers', () => {
+  it('resolves effectiveScreenStyle defaults and explicit style override', () => {
+    expect(effectiveScreenStyle({ id: 'SCR01' })).toBe('projection')
+    expect(effectiveScreenStyle({ id: 'SCR01', screen_type: 'display' })).toBe('projection')
+    expect(effectiveScreenStyle({ id: 'SCR01', screen_type: 'projection' })).toBe('projection')
+    expect(effectiveScreenStyle({ id: 'SCR01', screen_type: 'led' })).toBe('led_color')
+    expect(
+      effectiveScreenStyle({
+        id: 'SCR01',
+        screen_type: 'led',
+        test_pattern: { style: 'led_gray' },
+      }),
+    ).toBe('led_gray')
+  })
+
+  it('formats screenStyleBadge including blended grid counts', () => {
+    expect(screenStyleBadge({ id: 'SCR01', screen_type: 'led' })).toBe('LED · colour')
+    expect(
+      screenStyleBadge({
+        id: 'SCR02',
+        screen_type: 'led',
+        test_pattern: { style: 'led_gray' },
+      }),
+    ).toBe('LED · gray')
+    expect(
+      screenStyleBadge({
+        id: 'SCR03',
+        screen_type: 'projection',
+        blend: {
+          displays: { cols: 2, rows: 1 },
+          display_resolution: '1920x1080',
+          overlap: { x: 200, y: 0 },
+        },
+        test_pattern: { style: 'projection_blend' },
+      }),
+    ).toBe('Blended 2×1')
+    expect(
+      screenStyleBadge({
+        id: 'SCR04',
+        test_pattern: { style: 'projection_blend' },
+      }),
+    ).toBe('Blended')
+  })
+
+  it('setScreenStyle seeds blend layout for projection_blend and panel_resolution for LED styles', () => {
+    const ledScreen: ScreenDraft = { id: 'SCR01', screen_type: 'led', resolution: '1920x1080' }
+    const blended = setScreenStyle(ledScreen, 'projection_blend')
+    expect(blended.test_pattern?.style).toBe('projection_blend')
+    expect(blended.screen_type).toBe('projection')
+    expect(blended.blend).toEqual({
+      displays: { cols: 2, rows: 1 },
+      display_resolution: '1920x1080',
+      overlap: { x: 200, y: 0 },
+    })
+
+    const plain: ScreenDraft = { id: 'SCR02', resolution: '1920x1080' }
+    const asLedGray = setScreenStyle(plain, 'led_gray')
+    expect(asLedGray.screen_type).toBe('led')
+    expect(asLedGray.panel_resolution).toBe('192x192')
+    expect(asLedGray.test_pattern?.style).toBe('led_gray')
+  })
+
+  it('setScreenType seeds 192x192 for LED without overwriting custom non-square panel size', () => {
+    const seeded = setScreenType({ id: 'SCR01' }, 'led')
+    expect(seeded.panel_resolution).toBe('192x192')
+
+    const preserved = setScreenType({ id: 'SCR01', panel_resolution: '128x256' }, 'led')
+    expect(preserved.panel_resolution).toBe('128x256')
+  })
+
+  it('toggles per-group Use show defaults and cleans up empty overrides', () => {
+    const base: ScreenDraft = { id: 'SCR01', resolution: '1920x1080' }
+    expect(isGroupUsingDefaults(base, 'info')).toBe(true)
+
+    const overridden = setGroupUseDefaults(base, 'info', false, DEFAULT_INFO_SETTINGS)
+    expect(isGroupUsingDefaults(overridden, 'info')).toBe(false)
+    expect(overridden.test_pattern?.overrides?.info?.enabled).toBe(true)
+
+    const restored = setGroupUseDefaults(overridden, 'info', true)
+    expect(isGroupUsingDefaults(restored, 'info')).toBe(true)
+    expect(restored.test_pattern).toBeUndefined()
+  })
+
+  it('updates screen group overrides cleanly including info.enabled and horizontal_line.above_info_block', () => {
+    const base: ScreenDraft = {
+      id: 'SCR01',
+      resolution: '1920x1080',
+      test_pattern: {
+        style: 'projection',
+        overrides: {
+          info: { ...DEFAULT_INFO_SETTINGS, display_name: false },
+        },
+      },
+    }
+    const infoOff = updateScreenGroupOverride(base, 'info', { enabled: false })
+    expect(infoOff.test_pattern?.overrides?.info?.enabled).toBe(false)
+    expect(infoOff.test_pattern?.overrides?.info?.display_name).toBe(false)
+    expect(infoOff.test_pattern?.overrides?.info?.project_name).toBe(true)
+
+    const withHLine = updateScreenGroupOverride(infoOff, 'horizontal_line', {
+      enabled: true,
+      color: '#00e5ff',
+      thickness_px: 8,
+      y_percent: 35,
+      above_info_block: true,
+    })
+    expect(withHLine.test_pattern?.overrides?.horizontal_line).toEqual({
+      enabled: true,
+      color: '#00e5ff',
+      thickness_px: 8,
+      y_percent: 35,
+      above_info_block: true,
+    })
+    // Original screen object must not be mutated
+    expect(base.test_pattern?.overrides?.horizontal_line).toBeUndefined()
+  })
+
+  it('updates show-wide defaults immutably and resolves merged settings', () => {
+    const next = updateShowDefaultGroup(undefined, 'horizontal_line', {
+      enabled: true,
+      above_info_block: true,
+    })
+    const defaults = resolvedShowDefaults(next)
+    expect(defaults.horizontal_line.enabled).toBe(true)
+    expect(defaults.horizontal_line.above_info_block).toBe(true)
+    expect(defaults.horizontal_line.color).toBe('#00ff00')
+
+    const screen: ScreenDraft = {
+      id: 'SCR01',
+      test_pattern: {
+        overrides: {
+          horizontal_line: { color: '#ff00ff' },
+        },
+      },
+    }
+    const merged = resolvedScreenSettings(screen, next)
+    expect(merged.horizontal_line.enabled).toBe(true)
+    expect(merged.horizontal_line.above_info_block).toBe(true)
+    expect(merged.horizontal_line.color).toBe('#ff00ff')
+  })
+
+  it('computes blend canvas resolution and applies it to the screen', () => {
+    const blend = {
+      displays: { cols: 2, rows: 1 },
+      display_resolution: '1920x1080',
+      overlap: { x: 200, y: 0 },
+    }
+    const derived = computeBlendCanvasResolution(blend)
+    expect(derived).toEqual({ width: 3640, height: 1080, text: '3640x1080' })
+
+    const updated = applyBlendResolutionToScreen({
+      id: 'SCR03',
+      resolution: '1920x1080',
+      blend,
+    })
+    expect(updated.resolution).toBe('3640x1080')
+  })
+
+  it('normalizes screen and override prefixes in fieldErrorsForScreen', () => {
+    const checked = {
+      errors: [
+        { field: 'screens[2].horizontal_line.thickness_px', message: 'Thickness must be at least 1 px.' },
+        { field: 'test_pattern.overrides.info.size_percent', message: 'Size must be between 50% and 200%.' },
+        { field: 'panel_resolution', message: 'Panel size must be WxH.' },
+      ],
+    } as unknown as TestPatternScreenResult
+
+    const map = fieldErrorsForScreen(checked)
+    expect(map['horizontal_line.thickness_px']).toBe('Thickness must be at least 1 px.')
+    expect(map['info.size_percent']).toBe('Size must be between 50% and 200%.')
+    expect(map['panel_resolution']).toBe('Panel size must be WxH.')
+  })
+})
+
+describe('buildConfigPayload test-pattern preservation', () => {
+  it('preserves show test_patterns and per-screen test pattern fields while stripping client uid', () => {
+    const cfg = makeBaseConfig({
+      test_patterns: {
+        info: { enabled: true, size_percent: 110 },
+        horizontal_line: { enabled: true, color: '#00ff00', thickness_px: 6, y_percent: 50, above_info_block: true },
+      },
+      screens: [
+        {
+          uid: 'client-uid-1',
+          id: ' SCR01 ',
+          name: ' Facade ',
+          resolution: '3640x1080',
+          screen_type: 'projection',
+          blend: {
+            displays: { cols: 2, rows: 1 },
+            display_resolution: '1920x1080',
+            overlap: { x: 200, y: 0 },
+          },
+          test_pattern: {
+            style: 'projection_blend',
+            overrides: {
+              info: { enabled: false },
+              horizontal_line: { enabled: true, above_info_block: true },
+            },
+          },
+        },
+        {
+          uid: 'client-uid-2',
+          id: 'SCR02',
+          resolution: '2688x1152',
+          screen_type: 'led',
+          panel_resolution: '192x192',
+          test_pattern: { style: 'led_gray' },
+        },
+      ],
+    })
+
+    const payload = buildConfigPayload(cfg)
+    expect(payload.test_patterns?.horizontal_line?.above_info_block).toBe(true)
+    expect(payload.screens[0].uid).toBeUndefined()
+    expect(payload.screens[0].id).toBe('SCR01')
+    expect(payload.screens[0].screen_type).toBe('projection')
+    expect(payload.screens[0].blend?.overlap?.x).toBe(200)
+    expect(payload.screens[0].test_pattern?.overrides?.info?.enabled).toBe(false)
+    expect(payload.screens[0].test_pattern?.overrides?.horizontal_line?.above_info_block).toBe(true)
+    expect(payload.screens[1].panel_resolution).toBe('192x192')
+    expect(payload.screens[1].test_pattern?.style).toBe('led_gray')
+  })
+})
+
+describe('PatternControlGroups SSR markup', () => {
+  const noop = () => {}
+
+  it('dims and disables individual info line toggles when master info.enabled is false while preserving checked states', () => {
+    const html = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'screen',
+        style: 'projection',
+        info: { ...DEFAULT_INFO_SETTINGS, enabled: false, display_name: false },
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: DEFAULT_HORIZONTAL_LINE_SETTINGS,
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        isUsingDefaults: () => false,
+        onToggleUseDefaults: noop,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+      }),
+    )
+
+    expect(html).toContain('Show info block')
+    expect(html).toContain('tp-info-details tp-dimmed')
+    expect(html).toContain('aria-checked="false"')
+    // Individual line pills remain disabled while preserving their checked state
+    expect(html).toContain('tp-toggle-pill-disabled')
+    expect(html).toContain('Project name')
+    expect(html).toContain('Display name')
+  })
+
+  it('shows horizontal line controls including swatches and above/below layering only when enabled', () => {
+    const offHtml = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'screen',
+        style: 'projection',
+        info: DEFAULT_INFO_SETTINGS,
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: { ...DEFAULT_HORIZONTAL_LINE_SETTINGS, enabled: false },
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        isUsingDefaults: () => false,
+        onToggleUseDefaults: noop,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+      }),
+    )
+    expect(offHtml).not.toContain('Below info block')
+    expect(offHtml).not.toContain('On top of info block')
+
+    const onHtml = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'screen',
+        style: 'projection',
+        info: DEFAULT_INFO_SETTINGS,
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: {
+          ...DEFAULT_HORIZONTAL_LINE_SETTINGS,
+          enabled: true,
+          above_info_block: true,
+        },
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        isUsingDefaults: () => false,
+        onToggleUseDefaults: noop,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+        fieldErrors: {
+          'horizontal_line.thickness_px': 'Thickness must be between 1 and 1080 px.',
+        },
+      }),
+    )
+    expect(onHtml).toContain('Below info block')
+    expect(onHtml).toContain('On top of info block')
+    expect(onHtml).toContain('aria-pressed="true"')
+    for (const swatch of HORIZONTAL_LINE_SWATCHES) {
+      expect(onHtml).toContain(swatch.label)
+    }
+    expect(onHtml).toContain('role="alert"')
+    expect(onHtml).toContain('Thickness must be between 1 and 1080 px.')
+  })
+
+  it('renders Use show defaults switches in screen mode and omits them in defaults mode', () => {
+    const screenHtml = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'screen',
+        style: 'led_gray',
+        info: DEFAULT_INFO_SETTINGS,
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: DEFAULT_HORIZONTAL_LINE_SETTINGS,
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        isUsingDefaults: () => true,
+        onToggleUseDefaults: noop,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+      }),
+    )
+    expect(screenHtml).toContain('Use show defaults')
+    expect(screenHtml).toContain('LED gray')
+
+    const defaultsHtml = renderToStaticMarkup(
+      createElement(PatternControlGroups, {
+        mode: 'defaults',
+        info: DEFAULT_INFO_SETTINGS,
+        layers: DEFAULT_LAYER_SETTINGS,
+        horizontalLine: DEFAULT_HORIZONTAL_LINE_SETTINGS,
+        projection: DEFAULT_PROJECTION_SETTINGS,
+        ledGray: DEFAULT_LED_GRAY_SETTINGS,
+        onChangeInfo: noop,
+        onChangeLayers: noop,
+        onChangeHorizontalLine: noop,
+        onChangeProjection: noop,
+        onChangeLedGray: noop,
+      }),
+    )
+    expect(defaultsHtml).not.toContain('Use show defaults')
+    expect(defaultsHtml).toContain('Projection options')
+    expect(defaultsHtml).toContain('LED gray options')
+  })
+})
+
+describe('TestPatternsTab SSR markup', () => {
+  const noop = () => {}
+
+  it('renders screen list with accent stripes, style badges, per-screen Export buttons, Defaults button, and Export all', () => {
+    const html = renderToStaticMarkup(
+      createElement(TestPatternsTab, {
+        showPath: '/tmp/show',
+        showName: 'Mansion Gala',
+        screens: [
+          {
+            uid: 'u1',
+            id: 'SCR01',
+            name: 'House Left',
+            resolution: '2688x1152',
+            screen_type: 'led',
+            panel_resolution: '192x192',
+            test_pattern: { style: 'led_gray' },
+          },
+          {
+            uid: 'u2',
+            id: 'SCR02',
+            name: 'Facade Blend',
+            resolution: '3640x1080',
+            screen_type: 'projection',
+            blend: {
+              displays: { cols: 2, rows: 1 },
+              display_resolution: '1920x1080',
+              overlap: { x: 200, y: 0 },
+            },
+            test_pattern: { style: 'projection_blend' },
+          },
+        ],
+        testPatterns: undefined,
+        active: true,
+        onScreensChange: noop,
+        onTestPatternsChange: noop,
+      }),
+    )
+
+    expect(html).toContain('Defaults for all screens')
+    expect(html).toContain('Export all')
+    expect(html).toContain('--tp-accent:')
+    expect(html).toContain('SCR01')
+    expect(html).toContain('LED · gray')
+    expect(html).toContain('Blended 2×1')
+    expect(html).toContain('Export test pattern for SCR01')
+    expect(html).toContain('Export test pattern for SCR02')
+  })
+
+  it('renders Blend layout and Set resolution from blend layout button when selected screen is blended', () => {
+    const html = renderToStaticMarkup(
+      createElement(TestPatternsTab, {
+        showPath: '/tmp/show',
+        showName: 'Mansion Gala',
+        screens: [
+          {
+            uid: 'u1',
+            id: 'SCR03',
+            name: 'CenterBlend',
+            resolution: '1920x1080',
+            screen_type: 'projection',
+            blend: {
+              displays: { cols: 2, rows: 1 },
+              display_resolution: '1920x1080',
+              overlap: { x: 200, y: 0 },
+            },
+            test_pattern: { style: 'projection_blend' },
+          },
+        ],
+        testPatterns: undefined,
+        active: true,
+        onScreensChange: noop,
+        onTestPatternsChange: noop,
+      }),
+    )
+
+    expect(html).toContain('Blend layout')
+    expect(html).toContain('3640 × 1080 px')
+    expect(html).toContain('Set resolution from blend layout')
+  })
+
+  it('renders empty state when there are no screens', () => {
+    const html = renderToStaticMarkup(
+      createElement(TestPatternsTab, {
+        showPath: '/tmp/show',
+        showName: 'Empty Show',
+        screens: [],
+        testPatterns: undefined,
+        active: true,
+        onScreensChange: noop,
+        onTestPatternsChange: noop,
+      }),
+    )
+
+    expect(html).toContain('No screens yet.')
+  })
+})

@@ -239,6 +239,12 @@ Each plan item's reasons may now include the pixel format, bit depth, alpha, and
 
 The growing-file check waits `STABILITY_WINDOW_SEC` (2 seconds) once per scan and once per copy. Tests pass `stability_window=0` or set that constant to `0` so they do not wait.
 
+## Test Pattern Generator
+
+- **Rules & validation (Python):** `modules/test_patterns.py` owns defaults, merge order (`defaults → show → screen`), panel/square/blend derivation, file naming, size limits (`16384 px` / `268 MP`), and strict validation via `POST /api/test-patterns/check`.
+- **Self-contained renderer (TypeScript):** `frontend/src/test-patterns/` renders all four styles on HTML5 Canvas (and off-thread via `render.worker.ts`), isolated by an ESLint `no-restricted-imports` rule.
+- **Config → Test Patterns tab:** `frontend/src/components/testPatterns/` provides the live preview, show-wide defaults, per-screen overrides, Horizontal line & Info Block controls, and per-screen / Export All workflow backed by `POST /api/test-patterns/plan` and `PUT /api/test-patterns/plan/{plan_id}/items/{index}`.
+
 ## Media validation
 
 Codec identity, alpha, bit depth, and variable frame rate are decided in `modules/media_validation.py`. Growing files and partial download names are decided in `modules/file_stability.py`. The intake table only displays those results. The behavior and the edge cases are in [docs/specs/media-validation.md](docs/specs/media-validation.md).

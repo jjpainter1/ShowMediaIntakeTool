@@ -36,6 +36,7 @@ import {
   type StrictnessLevel,
 } from '../lib/configValidation'
 import { ScreensEditor } from '../components/screens/ScreensEditor'
+import { TestPatternsTab } from '../components/testPatterns/TestPatternsTab'
 import { ConfigTabPanel } from '../components/ConfigTabPanel'
 import {
   parseFramerateDraft,
@@ -62,6 +63,7 @@ const TABS: { id: ConfigTab; label: string }[] = [
   { id: 'info', label: 'Show Info' },
   { id: 'specs', label: 'Expected Specs' },
   { id: 'screens', label: 'Screens' },
+  { id: 'test_patterns', label: 'Test Patterns' },
   { id: 'validation', label: 'Validation' },
 ]
 
@@ -1536,6 +1538,24 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
               </label>
             </div>
           )}
+        </ConfigTabPanel>
+
+        <ConfigTabPanel
+          className="config-test-patterns"
+          active={activeTab === 'test_patterns'}
+          label="Test Patterns"
+        >
+          <TestPatternsTab
+            showPath={show.path}
+            showName={config.show_name}
+            screens={config.screens}
+            testPatterns={config.test_patterns}
+            active={activeTab === 'test_patterns'}
+            onScreensChange={(nextScreens) => updateScreens(() => nextScreens)}
+            onTestPatternsChange={(nextTestPatterns) =>
+              updateConfig((current) => ({ ...current, test_patterns: nextTestPatterns }))
+            }
+          />
         </ConfigTabPanel>
 
         {activeTab === 'validation' && (

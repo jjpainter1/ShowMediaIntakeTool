@@ -2,7 +2,7 @@ import type { ScreenExpectedSpecs, ShowConfigData } from './api'
 
 export type StrictnessLevel = 'strict' | 'warn' | 'info' | 'ignore'
 
-export type ConfigTab = 'info' | 'specs' | 'screens' | 'validation'
+export type ConfigTab = 'info' | 'specs' | 'screens' | 'test_patterns' | 'validation'
 
 export type FieldErrors = Record<string, string>
 
@@ -341,7 +341,13 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
     expected_codecs: [...config.expected_codecs],
     preferred_codecs: [...config.preferred_codecs],
     screens: config.screens.map((screen) => {
+      const rest = { ...screen }
+      delete rest.uid
+      delete rest.name
+      delete rest.resolution
+      delete rest.expected_specs
       const row: ShowConfigData['screens'][number] = {
+        ...rest,
         id: screen.id.trim(),
         ...(screen.name?.trim() ? { name: screen.name.trim() } : {}),
         ...(screen.resolution?.trim() ? { resolution: screen.resolution.trim() } : {}),

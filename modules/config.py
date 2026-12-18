@@ -94,6 +94,11 @@ class ScreenConfig:
     name: str
     resolution: str | None  # None when not specified
     expected_specs: ScreenExpectedSpecs | None = None
+    # Optional test-pattern fields. Defaults apply when the key is missing.
+    screen_type: str = "display"
+    panel_resolution: str = "192x192"
+    blend: dict | None = None
+    test_pattern: dict | None = None
 
     @property
     def size(self) -> tuple[int, int] | None:
@@ -170,6 +175,8 @@ class ShowConfig:
     filename_convention: FilenameConventionConfig
     expected_media: ExpectedMediaConfig = field(default_factory=ExpectedMediaConfig)
     load_notes: list[str] = field(default_factory=list)
+    # Optional show-wide test pattern defaults, as stored (None when absent).
+    test_patterns: dict | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -579,7 +586,8 @@ class ScreenIssue:
     """One problem with the screen list.
 
     index is the row (0-based), or None for the list as a whole. field is
-    "id", "name", "resolution", "specs", or "screens". level "error" blocks a
+    "id", "name", "resolution", "specs", "screens", or a test-pattern field
+    ("screen_type", "panel_resolution", "blend", "test_pattern"). level "error" blocks a
     save; "warning" is shown and does not.
     """
 
@@ -595,6 +603,18 @@ class ScreenIssue:
             "message": self.message,
             "level": self.level,
         }
+
+
+def display_name_problem(name: object) -> str | None:
+    """Problem with a screen display name, or None.
+
+    Display names may use letters, digits, spaces, - _ . ( ) and &, up to 64
+    characters, with no leading, trailing, or doubled spaces. They are only
+    shown on the spec sheet and test patterns, never used in file names.
+    """
+    from modules.test_patterns import display_name_problem as _problem
+
+    return _problem(name)
 
 
 def screen_issues(
@@ -665,15 +685,9 @@ def screen_issues(
                 errors.append(ScreenIssue(i, "id", message))
 
         name = screen.get("name")
-        if name is not None and str(name).strip() and FILENAME_SAFE.fullmatch(str(name)) is None:
-            errors.append(
-                ScreenIssue(
-                    i,
-                    "name",
-                    f"Display name {str(name)!r} has invalid characters. "
-                    "Use letters, digits, hyphens, and underscores.",
-                )
-            )
+        name_problem = display_name_problem(name) if name is not None else None
+        if name_problem is not None:
+            errors.append(ScreenIssue(i, "name", name_problem))
         elif id_usable and not (isinstance(name, str) and name.strip()):
             warnings.append(
                 ScreenIssue(
@@ -704,6 +718,10 @@ def screen_issues(
                 _validate_spec_overrides(specs, f"screens[{i}].expected_specs")
             except ConfigInvalidError as exc:
                 errors.append(ScreenIssue(i, "specs", str(exc)))
+
+        from modules.test_patterns import screen_pattern_issues
+
+        errors.extend(screen_pattern_issues(i, screen))
 
     if for_save and intake_mode == "flat" and not screens:
         errors.append(
@@ -856,6 +874,12 @@ def validate_config(data: dict, *, for_save: bool = True) -> None:
     _validate_expected_media(data)
     _validate_filename_convention(data)
 
+    if "test_patterns" in data and data["test_patterns"] is not None:
+        from modules.test_patterns import show_pattern_issues
+
+        for issue in show_pattern_issues(data["test_patterns"]):
+            raise ConfigInvalidError(issue.message)
+
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -925,6 +949,8 @@ def _build_show_config(data: dict) -> ShowConfig:
     if not isinstance(raw_screens, list):
         raw_screens = []
 
+    from modules.test_patterns import loaded_screen_fields, loaded_show_settings, load_pattern_notes
+
     screens: list[ScreenConfig] = []
     for entry in raw_screens:
         if not isinstance(entry, dict):
@@ -938,6 +964,7 @@ def _build_show_config(data: dict) -> ShowConfig:
                 name=str(entry.get("name", "") or ""),
                 resolution=entry.get("resolution") or None,
                 expected_specs=_parse_screen_expected_specs(entry.get("expected_specs")),
+                **loaded_screen_fields(entry),
             )
         )
 
@@ -984,6 +1011,8 @@ def _build_show_config(data: dict) -> ShowConfig:
                 )
                 screen.resolution = canonical
 
+    notes.extend(load_pattern_notes(data))
+
     expected_codecs = data.get("expected_codecs")
     preferred_codecs = data.get("preferred_codecs")
 
@@ -1015,6 +1044,7 @@ def _build_show_config(data: dict) -> ShowConfig:
         filename_convention=_parse_filename_convention(data.get("filename_convention")),
         expected_media=parse_expected_media(data.get("expected_media")),
         load_notes=notes,
+        test_patterns=loaded_show_settings(data),
     )
 
 

@@ -228,9 +228,33 @@ def test_current_api_on_a_private_port() -> None:
     print("PASS  current API smoke (phase 6, token, create, config, migrate)")
 
 
+def test_custom_folder_name() -> None:
+    from modules.config import ConfigError, load_config
+    from modules.setup import create_new_show
+
+    parent = Path(tempfile.mkdtemp())
+    root = create_new_show(parent, "Demo Show", "2026-12-21", "My Custom Folder")
+    assert root == parent / "My Custom Folder", root
+    assert load_config(root).show_name == "Demo Show"
+    auto = create_new_show(parent, "Demo Show", "2026-12-21")
+    assert auto == parent / "Demo Show_20261221", auto
+    blank = create_new_show(parent, "Other Show", "2026-12-21", "   ")
+    assert blank == parent / "Other Show_20261221", blank
+    for bad in ("../evil", "a/b", "foo:bar", "a" + chr(92) + "b", "ends."):
+        try:
+            create_new_show(parent, "Demo Show", "2026-12-21", bad)
+        except ConfigError:
+            pass
+        else:
+            raise AssertionError(f"folder name {bad!r} should be rejected")
+    assert not (parent.parent / "evil").exists()
+    print("PASS  custom folder name on create, unsafe folder names refused")
+
+
 def main() -> int:
     try:
         test_current_api_on_a_private_port()
+        test_custom_folder_name()
     except Exception as exc:  # noqa: BLE001
         print(f"FAIL  test_current_api_on_a_private_port: {exc}")
         return 1

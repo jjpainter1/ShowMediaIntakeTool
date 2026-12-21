@@ -57,6 +57,7 @@ class CreateShowBody(BaseModel):
     parent_path: str
     show_name: str = Field(..., min_length=1)
     show_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    folder_name: str | None = None
 
 
 class ConfigSaveBody(BaseModel):
@@ -312,7 +313,7 @@ def open_show_config(body: OpenConfigBody) -> dict:
 def create_show(body: CreateShowBody) -> ShowSummaryOut:
     parent = Path(body.parent_path)
     try:
-        show_root = create_new_show(parent, body.show_name, body.show_date)
+        show_root = create_new_show(parent, body.show_name, body.show_date, body.folder_name)
     except ConfigError as exc:
         raise _config_http_error(exc) from exc
 

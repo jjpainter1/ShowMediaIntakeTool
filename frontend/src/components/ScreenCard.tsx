@@ -17,7 +17,7 @@ export function ScreenCard({ screen, selected, compact = false, onSelect }: Scre
       >
         <span className="screen-id">{screen.screen_id}</span>
         <span className="screen-name">{screen.screen_name}</span>
-        <span className="screen-resolution">{screen.resolution ?? '—'}</span>
+        <span className="screen-resolution">{screen.resolution ?? '-'}</span>
         <span className="screen-stat">{screen.file_count}</span>
         <span className="screen-stat">{screen.slug_count}</span>
       </button>
@@ -32,7 +32,7 @@ export function ScreenCard({ screen, selected, compact = false, onSelect }: Scre
     >
       <span className="screen-id">{screen.screen_id}</span>
       <span className="screen-name">{screen.screen_name}</span>
-      <span className="screen-resolution">{screen.resolution ?? '—'}</span>
+      <span className="screen-resolution">{screen.resolution ?? '-'}</span>
       <div className="screen-card-stats">
         <div>
           <strong>{screen.file_count}</strong>

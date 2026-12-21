@@ -63,7 +63,7 @@ export function AspectCard({ resolution, accent, screenId, name }: AspectCardPro
             <span className="aspect-card-ratio">{aspect.label}</span>
           </>
         ) : (
-          <span className="aspect-card-wait">Aspect appears with a resolution like 1920x1080</span>
+          <span className="aspect-card-wait">Enter width and height</span>
         )}
       </div>
     </div>

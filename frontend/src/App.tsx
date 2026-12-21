@@ -172,11 +172,16 @@ function App() {
     }
   }
 
-  async function handleCreateShow(parentPath: string, showName: string, showDate: string) {
+  async function handleCreateShow(
+    parentPath: string,
+    showName: string,
+    showDate: string,
+    folderName?: string,
+  ) {
     setActionLoading(true)
     setLaunchError(null)
     try {
-      const summary = await createShow(parentPath, showName, showDate)
+      const summary = await createShow(parentPath, showName, showDate, folderName)
       setShowNewShowModal(false)
       await openShow(summary, 'config')
     } catch (err) {
@@ -221,7 +226,7 @@ function App() {
   const connectionBanner =
     connectionState.status === 'reconnecting' ? (
       <div className="reconnect-banner">
-        <Banner>Lost connection to the backend — reconnecting…</Banner>
+        <Banner>Lost connection to the backend, reconnecting…</Banner>
       </div>
     ) : connectionState.status === 'failed' && mode === 'show' ? (
       <div className="reconnect-banner">
@@ -309,8 +314,8 @@ function App() {
         <NewShowModal
           defaultParentPath={DEFAULT_PARENT}
           loading={actionLoading}
-          onCreate={(parentPath, showName, showDate) =>
-            void handleCreateShow(parentPath, showName, showDate)
+          onCreate={(parentPath, showName, showDate, folderName) =>
+            void handleCreateShow(parentPath, showName, showDate, folderName)
           }
           onClose={() => setShowNewShowModal(false)}
         />

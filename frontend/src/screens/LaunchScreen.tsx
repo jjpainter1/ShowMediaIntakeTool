@@ -72,7 +72,7 @@ export function LaunchScreen({
               <span className="launch-spinner" aria-hidden />
               <div>
                 <p>Connecting to the backend…</p>
-                <p className="launch-slow">Still starting up — this can take a little while on first launch.</p>
+                <p className="launch-slow">Still starting up. This can take a little while on first launch.</p>
               </div>
             </div>
           )}

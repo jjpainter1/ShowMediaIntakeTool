@@ -160,7 +160,7 @@ export function screensFromPreview(
   return preview.rows
     .filter((row) => !row.skipped)
     .map((row) => {
-      const screen: ScreenDraft = { uid: newScreenUid(), id: row.id, name: '' }
+      const screen: ScreenDraft = { uid: newScreenUid(), id: row.id, name: '', screen_type: 'projection' }
       if (preview.resolution) {
         screen.resolution = preview.resolution
       }

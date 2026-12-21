@@ -30,6 +30,7 @@ export {
 } from './limits'
 export {
   blendCanvas,
+  blendOffsets,
   blendZones,
   derive,
   formatPanelLabel,

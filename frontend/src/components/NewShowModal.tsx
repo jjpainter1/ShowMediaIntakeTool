@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { pickFolder } from '../lib/folderPicker'
-import { isFilenameSafe, isValidDate } from '../lib/configValidation'
+import { folderNameProblem, isShowNameSafe, isValidDate } from '../lib/configValidation'
 import { buildShowFolderName, todayIsoDate } from '../lib/showFolder'
 import { ShowDateField } from './ShowDateField'
 import { Modal } from './Modal'
@@ -8,7 +8,7 @@ import { Modal } from './Modal'
 type NewShowModalProps = {
   defaultParentPath: string
   loading: boolean
-  onCreate: (parentPath: string, showName: string, showDate: string) => void
+  onCreate: (parentPath: string, showName: string, showDate: string, folderName?: string) => void
   onClose: () => void
 }
 
@@ -23,6 +23,9 @@ export function NewShowModal({
   const [showDate, setShowDate] = useState(todayIsoDate)
   const [nameError, setNameError] = useState<string | null>(null)
   const [dateError, setDateError] = useState<string | null>(null)
+  const [folderDraft, setFolderDraft] = useState('')
+  const [folderNameDirty, setFolderNameDirty] = useState(false)
+  const [folderError, setFolderError] = useState<string | null>(null)
 
   const folderPreview = useMemo(() => {
     const trimmed = showName.trim()
@@ -31,6 +34,8 @@ export function NewShowModal({
     }
     return buildShowFolderName(trimmed, showDate)
   }, [showName, showDate])
+
+  const folderName = folderNameDirty ? folderDraft : (folderPreview ?? '')
 
   async function browseParent() {
     const selected = await pickFolder('Select parent folder for new show')
@@ -47,8 +52,8 @@ export function NewShowModal({
     if (!trimmedName) {
       setNameError('Show name is required')
       valid = false
-    } else if (!isFilenameSafe(trimmedName)) {
-      setNameError('Only letters, digits, hyphens, and underscores')
+    } else if (!isShowNameSafe(trimmedName)) {
+      setNameError('Only letters, digits, spaces, hyphens, and underscores')
       valid = false
     } else {
       setNameError(null)
@@ -61,11 +66,25 @@ export function NewShowModal({
       setDateError(null)
     }
 
+    const trimmedFolder = folderName.trim()
+    if (folderNameDirty) {
+      const problem = folderNameProblem(trimmedFolder)
+      setFolderError(problem)
+      if (problem) valid = false
+    } else {
+      setFolderError(null)
+    }
+
     if (!valid || !parentPath.trim()) {
       return
     }
 
-    onCreate(parentPath.trim(), trimmedName, showDate)
+    onCreate(
+      parentPath.trim(),
+      trimmedName,
+      showDate,
+      folderNameDirty && trimmedFolder !== folderPreview ? trimmedFolder : undefined,
+    )
   }
 
   return (
@@ -107,11 +126,37 @@ export function NewShowModal({
           }}
           error={dateError ?? undefined}
         />
-        {folderPreview && (
-          <p className="modal-info">
-            Folder will be created as: <code>{folderPreview}</code>
-          </p>
-        )}
+        <div className="field">
+          <div className="folder-name-label-row">
+            <label htmlFor="new-show-folder-name">Folder Name</label>
+            {folderNameDirty && (
+              <button
+                type="button"
+                className="folder-name-reset"
+                onClick={() => {
+                  setFolderNameDirty(false)
+                  setFolderDraft('')
+                  setFolderError(null)
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+          <input
+            id="new-show-folder-name"
+            type="text"
+            value={folderName}
+            placeholder="ShowName_YYYYMMDD"
+            onChange={(event) => {
+              setFolderDraft(event.target.value)
+              setFolderNameDirty(true)
+              setFolderError(null)
+            }}
+          />
+          <span className="field-hint">Auto-filled from Show Name and Show Date, or edit directly</span>
+          {folderError && <span className="config-field-error">{folderError}</span>}
+        </div>
         <div className="modal-actions">
           <button type="button" className="btn-secondary" onClick={onClose} disabled={loading}>
             Cancel

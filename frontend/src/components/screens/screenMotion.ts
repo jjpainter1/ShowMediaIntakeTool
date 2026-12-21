@@ -110,3 +110,28 @@ export function useFlipAnimation(listRef: RefObject<HTMLElement | null>, orderKe
     lastOrder.current = orderKey
   })
 }
+
+const SCREEN_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+/** A few extra handy show colors offered beside the automatic palette. */
+export const SCREEN_EXTRA_COLORS = [
+  '#e6e6e6', // light gray
+  '#8c8c8c', // gray
+  '#3f6f8f', // steel blue
+  '#c9a36a', // tan
+] as const
+
+/** Normalize a manual screen color to lowercase #rrggbb, or null when missing or invalid. */
+export function normalizeScreenColor(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  return SCREEN_COLOR_RE.test(text) ? text.toLowerCase() : null
+}
+
+/** The accent to show for a screen: its manual color when valid, otherwise the automatic palette color. */
+export function screenAccentFor(
+  screen: { uid?: string; color?: string },
+  index: number,
+): string {
+  return normalizeScreenColor(screen.color) ?? screenAccent(screen.uid, index)
+}

@@ -181,6 +181,7 @@ describe('screen list edits', () => {
     expect(withoutUid(created[0])).toEqual({
       id: 'SCR02',
       name: '',
+      screen_type: 'projection',
       resolution: '3840x1080',
       expected_specs: {
         framerate: 30,
@@ -337,7 +338,7 @@ describe('rendered screens editor', () => {
 
   it('leaves the stage empty while the resolution is incomplete', () => {
     const html = renderToStaticMarkup(createElement(AspectCard, { resolution: '3840x' }))
-    expect(html).toContain('Aspect appears with a resolution like 1920x1080')
+    expect(html).toContain('Enter width and height')
     expect(html).not.toContain('32:9')
   })
 
@@ -706,5 +707,78 @@ describe('card accent palette', () => {
   it('tints the card with its own accent through a CSS token', () => {
     expect(appCss).toContain('--screen-card-tint-opacity: 0.1;')
     expect(appCss).toMatch(/--screen-card-tint: rgb\(from var\(--card-accent\) r g b \/ var\(--screen-card-tint-opacity\)\)/)
+  })
+})
+
+describe('show name with spaces', () => {
+  it('round 6: allows spaces in the show name but not an empty or whitespace-only name', async () => {
+    const { isShowNameSafe, validateShowInfo } = await import('../../lib/configValidation')
+    for (const good of ['Demo Show', 'Demo Show 2026', '  Demo Show  ', 'Demo_Show-1']) {
+      expect(isShowNameSafe(good)).toBe(true)
+    }
+    for (const bad of ['', '   ', 'Demo/Show', 'Demo.Show']) {
+      expect(isShowNameSafe(bad)).toBe(false)
+    }
+    const base = { ...showWith([]), show_name: 'Demo Show' }
+    expect(validateShowInfo(base).show_name).toBeUndefined()
+    expect(validateShowInfo({ ...base, show_name: 'Demo/Show' }).show_name).toBe(
+      'Only letters, digits, spaces, hyphens, and underscores',
+    )
+  })
+})
+
+describe('screen color tab', () => {
+  it('round 7: shows the clickable color tab and honors a manual screen color', () => {
+    const html = renderToStaticMarkup(
+      createElement(ScreenCard, {
+        screen: { uid: 'u1', id: 'SCR01', name: 'House Left', resolution: '1920x1080', color: '#B77FD6' },
+        index: 0,
+        count: 1,
+        perScreen: false,
+        fieldErrors: {},
+        fieldWarnings: {},
+        accent: '#b77fd6',
+        justMoved: null,
+        dragging: false,
+        dropTarget: false,
+        onPatch: () => {},
+        onMove: () => {},
+        onDuplicate: () => {},
+        onDelete: () => {},
+        onDragPointerDown: () => {},
+        onDragPointerMove: () => {},
+        onDragFinish: () => {},
+        onDragKeyDown: () => {},
+      }),
+    )
+    expect(html).toContain('class="screen-color-tab"')
+    expect(html).toContain('title="Click to pick screen color"')
+    expect(html).not.toContain('\u2014')
+  })
+
+  it('round 7: manual color wins over the automatic palette, invalid colors fall back, and reset omits color', async () => {
+    const { normalizeScreenColor, screenAccent, screenAccentFor } = await import('./screenMotion')
+    expect(normalizeScreenColor(' #B77FD6 ')).toBe('#b77fd6')
+    expect(normalizeScreenColor('purple')).toBeNull()
+    expect(screenAccentFor({ uid: 'u1', color: '#B77FD6' }, 0)).toBe('#b77fd6')
+    expect(screenAccentFor({ uid: 'u1', color: 'nope' }, 0)).toBe(screenAccent('u1', 0))
+    expect(screenAccentFor({ uid: 'u1' }, 0)).toBe(screenAccent('u1', 0))
+
+    const config = { ...showWith([{ uid: 'u1', id: 'SCR01', resolution: '1920x1080', color: '#B77FD6' }]) }
+    expect(buildConfigPayload(config).screens[0].color).toBe('#b77fd6')
+    const reset = { ...config, screens: config.screens.map((s) => ({ ...s, color: undefined })) }
+    expect('color' in buildConfigPayload(reset).screens[0]).toBe(false)
+  })
+})
+
+describe('new show folder name', () => {
+  it('accepts safe custom folder names and rejects unsafe ones', async () => {
+    const { folderNameProblem } = await import('../../lib/configValidation')
+    for (const good of ['Demo Show_20261221', 'My Custom Folder', 'Gala-2026']) {
+      expect(folderNameProblem(good)).toBeNull()
+    }
+    for (const bad of ['', '   ', '../evil', 'a/b', 'a\\b', 'foo:bar', 'a*b', 'name.', '..']) {
+      expect(folderNameProblem(bad)).not.toBeNull()
+    }
   })
 })

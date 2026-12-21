@@ -4816,3 +4816,25 @@ code {
 .tp-square-size-control > label {
   white-space: nowrap;
 }
+
+/* Create New Show: editable Folder Name */
+.folder-name-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.folder-name-reset {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #5aacda;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.folder-name-reset:hover {
+  text-decoration: underline;
+}

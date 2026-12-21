@@ -150,12 +150,50 @@ def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) 
     )
 
 
-def create_new_show(parent_path: Path, show_name: str, show_date: str) -> Path:
+_FOLDER_ILLEGAL = set('<>:"|?*')
+_WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def folder_name_problem(folder_name: str) -> str | None:
+    """Return a plain-language problem for a custom show folder name, or None when it is safe."""
+    name = folder_name.strip()
+    if not name:
+        return "Folder name is required."
+    if "/" in name or "\\" in name:
+        return "Folder name can't contain / or \\."
+    if ".." in name or name == ".":
+        return "Folder name can't be . or contain .."
+    bad = sorted({ch for ch in name if ch in _FOLDER_ILLEGAL or ord(ch) < 32})
+    if bad:
+        return "Folder name cannot contain any of these characters: < > : " + chr(34) + " | ? *"
+    if name.endswith("."):
+        return "Folder name can't end with a dot."
+    if name.split(".")[0].strip().upper() in _WINDOWS_RESERVED:
+        return f"Folder name '{name}' is reserved by Windows."
+    return None
+
+
+def create_new_show(
+    parent_path: Path,
+    show_name: str,
+    show_date: str,
+    folder_name: str | None = None,
+) -> Path:
     """Create a new show folder with Media skeleton and starter config."""
     if not parent_path.is_dir():
         raise ConfigError(f"Parent folder not found: {parent_path}")
 
-    folder_name = show_folder_name(show_name, show_date)
+    if folder_name is not None and folder_name.strip():
+        problem = folder_name_problem(folder_name)
+        if problem:
+            raise ConfigError(problem)
+        folder_name = folder_name.strip()
+    else:
+        folder_name = show_folder_name(show_name, show_date)
     show_root = parent_path / folder_name
     if show_root.exists():
         raise ConfigError(

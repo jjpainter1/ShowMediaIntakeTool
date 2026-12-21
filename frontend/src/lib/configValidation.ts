@@ -386,3 +386,16 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
     expected_media: expectedMediaFrom(config),
   }
 }
+
+/** Problem with a custom show folder name, or null when it is a safe single folder name. */
+export function folderNameProblem(value: string): string | null {
+  const name = value.trim()
+  if (!name) return 'Folder name is required'
+  if (name.includes('/') || name.includes('\\')) return 'Folder name cannot contain / or \\'
+  if (name === '.' || name.includes('..')) return 'Folder name cannot be . or contain ..'
+  if (/[<>:"|?*]/.test(name) || [...name].some((ch) => ch.charCodeAt(0) < 32)) {
+    return 'Folder name cannot contain < > : " | ? *'
+  }
+  if (name.endsWith('.')) return 'Folder name cannot end with a dot'
+  return null
+}

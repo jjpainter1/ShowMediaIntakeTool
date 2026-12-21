@@ -311,6 +311,7 @@ export function createShow(
   parentPath: string,
   showName: string,
   showDate: string,
+  folderName?: string,
 ): Promise<ShowSummary> {
   return apiRequest<ShowSummary>('/api/shows/create', {
     method: 'POST',
@@ -318,6 +319,7 @@ export function createShow(
       parent_path: parentPath,
       show_name: showName,
       show_date: showDate,
+      ...(folderName ? { folder_name: folderName } : {}),
     }),
   })
 }

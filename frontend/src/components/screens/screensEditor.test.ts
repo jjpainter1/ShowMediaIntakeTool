@@ -770,3 +770,15 @@ describe('screen color tab', () => {
     expect('color' in buildConfigPayload(reset).screens[0]).toBe(false)
   })
 })
+
+describe('new show folder name', () => {
+  it('accepts safe custom folder names and rejects unsafe ones', async () => {
+    const { folderNameProblem } = await import('../../lib/configValidation')
+    for (const good of ['Demo Show_20261221', 'My Custom Folder', 'Gala-2026']) {
+      expect(folderNameProblem(good)).toBeNull()
+    }
+    for (const bad of ['', '   ', '../evil', 'a/b', 'a\\b', 'foo:bar', 'a*b', 'name.', '..']) {
+      expect(folderNameProblem(bad)).not.toBeNull()
+    }
+  })
+})

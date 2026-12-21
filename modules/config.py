@@ -18,6 +18,8 @@ SCREEN_COLOR_RE = re.compile(r"\A#[0-9A-Fa-f]{6}\Z")
 SHOW_NAME_SAFE = re.compile(r"\A[A-Za-z0-9_ -]+\Z")
 MAX_SCREEN_ID_LENGTH = 64
 MAX_RESOLUTION_SIDE = 32768
+MAX_SCREEN_NOTES_LENGTH = 500
+MAX_DELIVERY_COLOR_SPACE_LENGTH = 200
 SCREEN_ID_TOO_LONG = "Screen ids can be at most 64 characters."
 RESOLUTION_BOUNDS_MESSAGE = "Resolution width and height have to be from 1 to 32768."
 MIN_FRAMERATE = 1
@@ -103,6 +105,8 @@ class ScreenConfig:
     panel_resolution: str = "192x192"
     blend: dict | None = None
     test_pattern: dict | None = None
+    # Optional note printed in the Notes column of the delivery spec screen table.
+    notes: str = ""
 
     @property
     def size(self) -> tuple[int, int] | None:
@@ -128,6 +132,9 @@ class DeliveryConfig:
     show_token: str | None = None
     optional_screen_notes: str | None = None
     vendor_notes: str | None = None
+    # Optional Color Space row text for the delivery spec. None means the key is
+    # absent (keep the automatic Color Space row). "" means leave the row out.
+    color_space: str | None = None
 
 
 @dataclass
@@ -425,10 +432,15 @@ def _parse_delivery(data: object) -> DeliveryConfig:
     optional_screen_notes = str(raw_screen_notes).strip() if raw_screen_notes else None
     raw_notes = data.get("vendor_notes")
     vendor_notes = str(raw_notes).strip() if raw_notes else None
+    color_space = None
+    raw_color = data.get("color_space")
+    if isinstance(raw_color, str):
+        color_space = " ".join(raw_color.split())
     return DeliveryConfig(
         show_token=show_token,
         optional_screen_notes=optional_screen_notes or None,
         vendor_notes=vendor_notes or None,
+        color_space=color_space,
     )
 
 
@@ -520,6 +532,16 @@ def _validate_filename_convention(data: dict) -> None:
             if len(str(notes)) > 4000:
                 raise ConfigInvalidError(
                     "Field 'delivery.vendor_notes' must be 4000 characters or fewer"
+                )
+        spec_color = delivery.get("color_space")
+        if spec_color is not None:
+            if not isinstance(spec_color, str):
+                raise ConfigInvalidError(
+                    "Field 'delivery.color_space' must be text, for example Rec.709."
+                )
+            if len(spec_color) > MAX_DELIVERY_COLOR_SPACE_LENGTH:
+                raise ConfigInvalidError(
+                    f"The spec sheet Color Space must be {MAX_DELIVERY_COLOR_SPACE_LENGTH} characters or fewer."
                 )
 
     if "filename_convention" not in data:
@@ -722,6 +744,18 @@ def screen_issues(
                 _validate_spec_overrides(specs, f"screens[{i}].expected_specs")
             except ConfigInvalidError as exc:
                 errors.append(ScreenIssue(i, "specs", str(exc)))
+
+        screen_notes = screen.get("notes")
+        if screen_notes is not None and screen_notes != "":
+            label = screen_id.strip() or f"Screen {i + 1}"
+            if not isinstance(screen_notes, str):
+                errors.append(ScreenIssue(i, "notes", f"{label} notes must be text."))
+            elif len(screen_notes) > MAX_SCREEN_NOTES_LENGTH:
+                errors.append(ScreenIssue(
+                    i,
+                    "notes",
+                    f"{label} notes can be at most {MAX_SCREEN_NOTES_LENGTH} characters.",
+                ))
 
         color = screen.get("color")
         if color is not None and not (isinstance(color, str) and (color.strip() == "" or SCREEN_COLOR_RE.match(color.strip()))):
@@ -967,6 +1001,13 @@ def load_config(show_root: Path) -> ShowConfig:
     return _build_show_config(read_config_dict(show_root))
 
 
+def _loaded_screen_notes(value: object) -> str:
+    """Optional per-screen note. Missing, null, or non-text means blank."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())
+
+
 def _build_show_config(data: dict) -> ShowConfig:
     """Build a ShowConfig from a parsed dict, filling defaults for missing fields."""
     raw_screens = data.get("screens")
@@ -989,6 +1030,7 @@ def _build_show_config(data: dict) -> ShowConfig:
                 resolution=entry.get("resolution") or None,
                 expected_specs=_parse_screen_expected_specs(entry.get("expected_specs")),
                 **loaded_screen_fields(entry),
+                notes=_loaded_screen_notes(entry.get("notes")),
             )
         )
 

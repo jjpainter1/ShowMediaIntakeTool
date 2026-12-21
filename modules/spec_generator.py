@@ -175,6 +175,7 @@ def _write_spec(show_root: Path, config: ShowConfig) -> Path:
     _fill_optional_screen_notes_paragraph(doc, config)
     _rebuild_folder_structure(doc, config)
     _update_video_specs_table(doc.tables[1], config)
+    _apply_delivery_color_space(doc.tables[1], config)
     _rebuild_filename_convention_table(doc.tables[2], config)
     _apply_supplemental_sections(doc, config)
 
@@ -364,6 +365,43 @@ def _update_video_specs_table(table: Table, config: ShowConfig) -> None:
             _set_paragraph_text_preserve_style(para, _color_space_text(config))
         elif label == "Audio":
             _set_paragraph_text_preserve_style(para, _audio_text(config))
+
+
+def _apply_delivery_color_space(table: Table, config: ShowConfig) -> None:
+    """Apply the optional spec sheet Color Space (delivery.color_space).
+
+    Absent: leave the automatic Color Space row as it is.
+    Empty text: remove the Color Space row.
+    Non-empty text: print that text in the Color Space row, inserting the row
+    right below Codec when the table has no Color Space row.
+    """
+    value = getattr(getattr(config, "delivery", None), "color_space", None)
+    if value is None:
+        return
+    rows = list(table.rows)
+    color_row = next(
+        (row for row in rows if len(row.cells) >= 2 and row.cells[0].text.strip() == "Color Space"),
+        None,
+    )
+    if value == "":
+        if color_row is not None:
+            table._tbl.remove(color_row._tr)
+        return
+    if color_row is not None:
+        _set_paragraph_text_preserve_style(color_row.cells[1].paragraphs[0], value)
+        return
+    codec_row = next(
+        (row for row in rows if len(row.cells) >= 2 and row.cells[0].text.strip() == "Codec"),
+        None,
+    )
+    source = codec_row or (rows[-1] if rows else None)
+    if source is None:
+        return
+    new_tr = deepcopy(source._tr)
+    source._tr.addnext(new_tr)
+    new_row = _Row(new_tr, table)
+    _write_cell_from_template(new_row.cells[0], "Color Space", source.cells[0])
+    _write_cell_from_template(new_row.cells[1], value, source.cells[1])
 
 
 def _rebuild_screens_table(table: Table, config: ShowConfig) -> None:
@@ -685,7 +723,11 @@ def _notes_for_screen(screen, config: ShowConfig, video_differs: bool) -> str:
         if not parts:
             parts.append("As agreed with operator")
     parts.extend(_audio_override_parts(screen, config))
-    return ", ".join(parts)
+    auto = ", ".join(parts)
+    custom = str(getattr(screen, "notes", "") or "").strip()
+    if custom and auto:
+        return f"{custom}. {auto}"
+    return custom or auto
 
 
 def _format_framerate(value: float) -> str:

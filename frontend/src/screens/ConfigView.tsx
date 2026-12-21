@@ -1421,6 +1421,64 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
               </div>
             )}
 
+            <div className="config-spec-color-space">
+              <label className="field">
+                <span>Color Space on spec sheet (optional)</span>
+                <input
+                  type="text"
+                  list="spec-color-space-suggestions"
+                  maxLength={200}
+                  placeholder="e.g. Rec.709"
+                  value={
+                    typeof config.delivery?.color_space === 'string' ? config.delivery.color_space : ''
+                  }
+                  disabled={config.delivery?.color_space === ''}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    updateConfig((current) => {
+                      const delivery = { ...current.delivery }
+                      if (value.trim() === '') {
+                        delete delivery.color_space
+                      } else {
+                        delivery.color_space = value
+                      }
+                      return { ...current, delivery }
+                    })
+                  }}
+                />
+                <datalist id="spec-color-space-suggestions">
+                  <option value="Rec.709" />
+                  <option value="Rec.2020" />
+                  <option value="DCI-P3" />
+                  <option value="sRGB" />
+                </datalist>
+              </label>
+              <label className="config-spec-color-space-omit">
+                <input
+                  type="checkbox"
+                  checked={config.delivery?.color_space === ''}
+                  onChange={(event) => {
+                    const omit = event.target.checked
+                    updateConfig((current) => {
+                      const delivery = { ...current.delivery }
+                      if (omit) {
+                        delivery.color_space = ''
+                      } else {
+                        delete delivery.color_space
+                      }
+                      return { ...current, delivery }
+                    })
+                  }}
+                />
+                <span>Leave the Color Space row out of the spec sheet</span>
+              </label>
+              <p className="config-screens-lead">
+                Leave blank to keep the automatic Color Space row. Type a value to print it in the
+                Color Space row of the Video Specifications table. This does not change intake
+                validation.
+              </p>
+            </div>
+
             <h3 className="config-section-title">Filename Convention</h3>
             <label className="field">
               <span>Delivery filename pattern</span>
@@ -1512,9 +1570,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             <div className="config-screen-notes-section">
               <h3 className="config-section-title">Screen configuration notes</h3>
               <p className="config-screens-lead">
-                Appears below the Screen Configuration table in the delivery spec. The Notes
-                column in the table is left blank for you to fill in manually in Word after
-                generation.
+                Appears below the Screen Configuration table in the delivery spec. Each
+                screen's Notes field on its card fills that screen's Notes column in the
+                table automatically.
               </p>
               <label className="field">
                 <textarea

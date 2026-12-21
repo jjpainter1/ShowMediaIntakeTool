@@ -4838,3 +4838,140 @@ code {
 .folder-name-reset:hover {
   text-decoration: underline;
 }
+
+/* Per-screen Notes on the Screens tab: full width under the card fields. */
+.screens-editor .screen-notes-field {
+  display: grid;
+  gap: 0.25rem;
+  margin-top: 0.6rem;
+}
+
+.screens-editor .screen-notes-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Optional spec sheet Color Space on the Expected Specs tab. */
+.config-spec-color-space {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+  max-width: 32rem;
+}
+
+.config-spec-color-space-omit {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.9rem;
+}
+
+/* Client Delivery Kit card on the Spec Doc tab. */
+.delivery-kit {
+  margin-top: 1.25rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.delivery-kit-title {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.delivery-kit-group {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.delivery-kit-subtitle {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.delivery-kit-note {
+  margin: 0;
+  opacity: 0.75;
+  font-size: 0.88rem;
+}
+
+.delivery-kit-file {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.delivery-kit-file-name {
+  overflow-wrap: anywhere;
+}
+
+.delivery-kit-file-size {
+  opacity: 0.7;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+.delivery-kit-dropzone {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+  padding: 0.75rem;
+  border: 1px dashed var(--screen-border, #555);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.delivery-kit-dropzone.is-dragover {
+  border-color: #4f9dde;
+  background: rgb(79 157 222 / 0.08);
+}
+
+.delivery-kit-dropzone-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.delivery-kit-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.delivery-kit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--screen-border, #555);
+  border-radius: 999px;
+  font-size: 0.85rem;
+}
+
+.delivery-kit-chip-remove {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0.15rem;
+}
+
+.delivery-kit-naming {
+  grid-template-columns: 7rem 9rem 1fr;
+  align-items: end;
+}
+
+.delivery-kit-filename {
+  margin: 0 0 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.delivery-kit-included {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}

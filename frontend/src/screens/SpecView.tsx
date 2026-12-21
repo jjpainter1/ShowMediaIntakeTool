@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { DeliveryKitCard } from '../components/DeliveryKitCard'
 import {
   formatSpecError,
   generateSpec,
@@ -117,6 +118,8 @@ export function SpecView({ show }: SpecViewProps) {
           </button>
         </section>
       )}
+
+      <DeliveryKitCard show={show} refreshKey={outputPath} />
 
       {phase === 'success' && error && (
         <div className="banner banner-error" role="alert">

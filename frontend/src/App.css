@@ -4960,8 +4960,24 @@ code {
 }
 
 .delivery-kit-naming {
-  grid-template-columns: 7rem 9rem 1fr;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   align-items: end;
+}
+
+.delivery-kit-naming .field {
+  width: 9rem;
+}
+
+.delivery-kit-naming .field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.delivery-kit-naming .delivery-kit-filename {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 .delivery-kit-filename {
@@ -4973,5 +4989,85 @@ code {
   margin: 0.25rem 0;
   font-size: 0.85rem;
   opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
+/* Pattern Overlays pills sit in a horizontal wrapping row, like the Info Block pills. */
+.tp-group-body.tp-overlay-pills {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Contact & Company: saved defaults button. */
+.contact-defaults-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 0.25rem;
+}
+
+.contact-defaults-btn {
+  font-size: 0.85rem;
+  padding: 0.3rem 0.7rem;
+}
+
+.contact-defaults-status {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
+/* Spec Doc tab: Spec Sheet Options and version row. */
+.spec-options {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.spec-options-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.spec-options-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.spec-option-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--screen-border, #555);
+  border-radius: 999px;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.spec-option-pill.is-on {
+  border-color: #4f9dde;
+}
+
+.spec-version-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.spec-version-field {
+  width: 9rem;
+}
+
+.spec-version-field input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.spec-output-preview code {
   overflow-wrap: anywhere;
 }

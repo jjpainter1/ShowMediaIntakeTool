@@ -1027,12 +1027,52 @@ export type SpecGenerateResult = {
   path: string
   output_path: string
   show_name: string
+  next_version?: string
 }
 
-export function generateSpec(showPath: string): Promise<SpecGenerateResult> {
+export type SpecSheetOptions = {
+  folder_structure: boolean
+  naming_convention: boolean
+  test_render: boolean
+  screen_notes_column: boolean
+}
+
+export function generateSpec(
+  showPath: string,
+  options?: { version?: string; initials?: string; options?: SpecSheetOptions },
+): Promise<SpecGenerateResult> {
   return apiRequest('/api/spec/generate', {
     method: 'POST',
-    body: JSON.stringify({ path: showPath }),
+    body: JSON.stringify({
+      path: showPath,
+      version: options?.version ?? null,
+      initials: options?.initials ?? '',
+      options: options?.options ?? null,
+    }),
+  })
+}
+
+export function fetchNextSpecVersion(
+  showPath: string,
+): Promise<{ show_name: string; next_version: string; filename: string }> {
+  const params = new URLSearchParams({ path: showPath })
+  return apiRequest(`/api/spec/next-version?${params}`)
+}
+
+export type UserPreferences = {
+  company_name: string
+  operator_name: string
+  operator_email: string
+}
+
+export function fetchPreferences(): Promise<UserPreferences> {
+  return apiRequest('/api/preferences')
+}
+
+export function savePreferences(prefs: UserPreferences): Promise<UserPreferences> {
+  return apiRequest('/api/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(prefs),
   })
 }
 

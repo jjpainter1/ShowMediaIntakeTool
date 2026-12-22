@@ -4,8 +4,6 @@ import { describeApiError, suggestNextScreenToken, type ShowConfigData } from '.
 import type { FieldErrors } from '../../lib/configValidation'
 import { BulkAddModal } from './BulkAddModal'
 import { DeleteScreenModal } from './DeleteScreenModal'
-import { ExportTestPatternsFeedback } from './ExportTestPatternsControl'
-import { useTestPatternExport } from './useTestPatternExport'
 import { ScreenCard } from './ScreenCard'
 import { screenAccentFor, useFlipAnimation } from './screenMotion'
 import { isSortedById, sortScreensById, type SortDirection } from './screenSort'
@@ -39,9 +37,6 @@ type ScreensEditorProps = {
   fieldWarnings: FieldErrors
   showSpecs: ShowConfigData['expected_specs']
   codecs: string[]
-  showPath?: string
-  showName?: string
-  testPatterns?: ShowConfigData['test_patterns']
   onScreensChange: (update: (screens: ScreenDraft[]) => ScreenDraft[]) => void
 }
 
@@ -58,17 +53,8 @@ export function ScreensEditor({
   fieldWarnings,
   showSpecs,
   codecs,
-  showPath,
-  showName,
-  testPatterns,
   onScreensChange,
 }: ScreensEditorProps) {
-  const patternExport = useTestPatternExport({
-    showPath,
-    showName,
-    screens,
-    testPatterns,
-  })
   const listRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const screensRef = useRef(screens)
@@ -388,13 +374,6 @@ export function ScreensEditor({
 
   return (
     <div className="screens-editor">
-      <ExportTestPatternsFeedback
-        pendingFiles={patternExport.pendingFiles}
-        feedback={patternExport.feedback}
-        onConfirm={patternExport.confirmDecision}
-        onCancel={patternExport.cancelDecision}
-        onDismissFeedback={patternExport.clearFeedback}
-      />
       <div className="screens-editor-header">
         <p className="config-screens-lead">
           Define output screens. Ids must be unique, like SCR01.
@@ -421,16 +400,6 @@ export function ScreensEditor({
           >
             Bulk add
           </button>
-          {showPath && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={patternExport.startExport}
-              disabled={busy !== null || patternExport.running || screens.length === 0}
-            >
-              {patternExport.progressLabel ?? 'Export test patterns'}
-            </button>
-          )}
           <div className="screens-sort" ref={sortRef}>
             <button
               type="button"

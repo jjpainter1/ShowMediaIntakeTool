@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 
 import docx
@@ -111,8 +112,40 @@ class SpecGenerationError(Exception):
         self.status_code = status_code
 
 
-def generate_spec(show_root: Path, config: ShowConfig) -> Path:
-    """Fill the spec template from *config* and save to the show root."""
+@dataclass
+class SpecSheetOptions:
+    """Optional sections of the delivery spec. All included by default."""
+
+    folder_structure: bool = True
+    naming_convention: bool = True
+    test_render: bool = True
+    screen_notes_column: bool = True
+
+    @classmethod
+    def from_mapping(cls, data: object) -> "SpecSheetOptions":
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            folder_structure=bool(data.get("folder_structure", True)),
+            naming_convention=bool(data.get("naming_convention", True)),
+            test_render=bool(data.get("test_render", True)),
+            screen_notes_column=bool(data.get("screen_notes_column", True)),
+        )
+
+
+def generate_spec(
+    show_root: Path,
+    config: ShowConfig,
+    *,
+    version: str | None = None,
+    initials: str = "",
+    options: SpecSheetOptions | dict | None = None,
+) -> Path:
+    """Fill the spec template from *config* and save a versioned spec to the show root.
+
+    version None picks the next unused version (v1, v2, ...) so earlier spec
+    documents are never overwritten by accident.
+    """
     _require_generatable_config(config)
     if not _TEMPLATE_PATH.is_file():
         _LOGGER.error("Spec template is missing: %s", _TEMPLATE_PATH)
@@ -121,7 +154,9 @@ def generate_spec(show_root: Path, config: ShowConfig) -> Path:
             status_code=500,
         )
     try:
-        return _write_spec(show_root, config)
+        if isinstance(options, dict) or options is None:
+            options = SpecSheetOptions.from_mapping(options)
+        return _write_spec(show_root, config, version=version, initials=initials, options=options)
     except SpecGenerationError:
         raise
     except OSError as exc:
@@ -166,20 +201,37 @@ def _require_generatable_config(config: ShowConfig) -> None:
     )
 
 
-def _write_spec(show_root: Path, config: ShowConfig) -> Path:
+def _write_spec(
+    show_root: Path,
+    config: ShowConfig,
+    *,
+    version: str | None,
+    initials: str,
+    options: SpecSheetOptions,
+) -> Path:
     doc = docx.Document(str(_TEMPLATE_PATH))
 
     _apply_header_replacements(doc, config)
     _apply_literal_replacements(doc, config)
-    _rebuild_screens_table(doc.tables[0], config)
+    screens_table = doc.tables[0]
+    video_table = doc.tables[1]
+    naming_table = doc.tables[2] if len(doc.tables) > 2 else None
+    _rebuild_screens_table(screens_table, config)
     _fill_optional_screen_notes_paragraph(doc, config)
     _rebuild_folder_structure(doc, config)
-    _update_video_specs_table(doc.tables[1], config)
-    _apply_delivery_color_space(doc.tables[1], config)
-    _rebuild_filename_convention_table(doc.tables[2], config)
+    _update_video_specs_table(video_table, config)
+    _apply_delivery_color_space(video_table, config)
+    if naming_table is not None:
+        _rebuild_filename_convention_table(naming_table, config)
     _apply_supplemental_sections(doc, config)
+    _omit_na_video_rows(video_table, config)
+    _apply_spec_sheet_options(doc, screens_table, naming_table, config, options)
 
-    output_path = show_root / f"{config.show_name}_DeliverySpec.docx"
+    if version is None or not str(version).strip():
+        version_number = next_spec_version(show_root, config.show_name)
+    else:
+        version_number = parse_spec_version(version)
+    output_path = show_root / spec_doc_filename(config.show_name, version_number, initials)
     doc.save(str(output_path))
     return output_path
 
@@ -931,3 +983,239 @@ def _replace_once_multirun(para, old: str, new: str) -> bool:
         runs[start_run].text += suffix
 
     return True
+
+
+# ---------------------------------------------------------------------------
+# Versioned spec document file names
+# ---------------------------------------------------------------------------
+
+SPEC_DOC_INFIX = "_DeliverySpec"
+_MAX_SPEC_VERSION = 9999
+
+
+def parse_spec_version(value: object) -> int:
+    """Turn 'v2', 'V2', or '2' into 2. Raises SpecGenerationError for anything else."""
+    text = str(value if value is not None else "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:].strip()
+    if not text.isdigit() or int(text) < 1 or int(text) > _MAX_SPEC_VERSION:
+        raise SpecGenerationError(
+            "The spec document version must be v1, v2, v3, and so on."
+        )
+    return int(text)
+
+
+def _sanitize_initials(initials: object) -> str:
+    text = str(initials or "").strip()
+    cleaned = re.sub(r'[<>:"/\\\\|?*\x00-\x1f\s]', "", text)
+    return cleaned.strip(".")
+
+
+def spec_doc_filename(show_name: str, version: int, initials: str = "") -> str:
+    """<ShowName>_DeliverySpec_v<N>.docx, or _v<N>_<Initials>.docx when initials are set."""
+    base = f"{show_name}{SPEC_DOC_INFIX}_v{int(version)}"
+    ini = _sanitize_initials(initials)
+    if ini:
+        base += f"_{ini}"
+    return base + ".docx"
+
+
+def spec_doc_version(filename: str, show_name: str) -> int | None:
+    """Version of a spec doc file name for this show.
+
+    Returns the version number for <Show>_DeliverySpec_vN[_Initials].docx,
+    0 for the legacy unversioned <Show>_DeliverySpec.docx, and None otherwise.
+    """
+    name = filename
+    if not name.lower().endswith(".docx") or name.startswith("~$"):
+        return None
+    stem = name[: -len(".docx")]
+    prefix = f"{show_name}{SPEC_DOC_INFIX}"
+    if stem.lower() == prefix.lower():
+        return 0
+    match = re.fullmatch(
+        re.escape(prefix) + r"_v(\d+)(?:_[^_]+)?",
+        stem,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def list_spec_doc_versions(show_root: Path, show_name: str) -> list[tuple[int, Path]]:
+    """Return (version, path) for every delivery spec of this show in the show folder."""
+    found: list[tuple[int, Path]] = []
+    try:
+        entries = list(show_root.iterdir())
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.is_file():
+            continue
+        version = spec_doc_version(entry.name, show_name)
+        if version is not None:
+            found.append((version, entry))
+    return found
+
+
+def next_spec_version(show_root: Path, show_name: str) -> int:
+    """Next unused spec version: v1 when none exist, otherwise highest + 1.
+
+    A legacy unversioned <Show>_DeliverySpec.docx counts as v1.
+    """
+    versions = [max(v, 1) for v, _path in list_spec_doc_versions(show_root, show_name)]
+    return (max(versions) + 1) if versions else 1
+
+
+def newest_spec_doc(show_root: Path, show_name: str) -> Path | None:
+    """Newest delivery spec: highest version, then most recently modified."""
+    found = list_spec_doc_versions(show_root, show_name)
+    if not found:
+        return None
+
+    def sort_key(item: tuple[int, Path]):
+        version, path = item
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        return (version, mtime)
+
+    return max(found, key=sort_key)[1]
+
+
+# ---------------------------------------------------------------------------
+# N/A rows and optional sections
+# ---------------------------------------------------------------------------
+
+
+def _is_na(value: object) -> bool:
+    """True when a spec value is not set or is the text N/A."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        text = value.strip().lower().replace(" ", "")
+        return text in ("", "n/a", "na", "none")
+    return False
+
+
+def _effective_all_na(config: ShowConfig, field: str) -> bool:
+    pairs = _screen_effective_pairs(config)
+    if not pairs:
+        return _is_na(getattr(config.expected_specs, field, None))
+    return all(_is_na(getattr(eff, field, None)) for _screen, eff in pairs)
+
+
+def _omit_na_video_rows(table: Table, config: ShowConfig) -> None:
+    """Remove Video Specifications rows whose configured value is N/A (not set)."""
+    specs = config.expected_specs
+    drop: set[str] = set()
+    if _effective_all_na(config, "framerate"):
+        drop.add("Frame Rate")
+    legacy_color = getattr(getattr(config, "delivery", None), "color_space", None)
+    if _effective_all_na(config, "color_space") and not (
+        isinstance(legacy_color, str) and legacy_color.strip()
+    ):
+        drop.add("Color Space")
+    if _is_na(specs.audio_sample_rate) and _is_na(specs.audio_channels) and _is_na(
+        getattr(specs, "audio_bit_depth", None)
+    ):
+        overrides = any(_audio_override_parts(screen, config) for screen in config.screens)
+        if not overrides:
+            drop.add("Audio")
+    if not drop:
+        return
+    for row in list(table.rows):
+        if len(row.cells) >= 2 and row.cells[0].text.strip() in drop:
+            table._tbl.remove(row._tr)
+
+
+def _paragraphs_between(doc: docx.Document, start_pred, end_pred) -> list[Paragraph]:
+    """Body paragraphs from the first match of start_pred up to (not including) end_pred."""
+    paras = doc.paragraphs
+    start = next((i for i, p in enumerate(paras) if start_pred(p.text.strip())), None)
+    if start is None:
+        return []
+    end = next(
+        (i for i in range(start + 1, len(paras)) if end_pred(paras[i].text.strip())),
+        len(paras),
+    )
+    return paras[start:end]
+
+
+def _remove_notes_column(table: Table) -> None:
+    """Remove the Notes column (last column) from the screen configuration table."""
+    tbl = table._tbl
+    grid = tbl.tblGrid
+    cols = grid.findall(qn("w:gridCol"))
+    if len(cols) < 4:
+        return
+    notes_width = 0
+    try:
+        notes_width = int(cols[-1].get(qn("w:w")) or 0)
+    except ValueError:
+        notes_width = 0
+    grid.remove(cols[-1])
+    if notes_width:
+        remaining = grid.findall(qn("w:gridCol"))
+        try:
+            last_width = int(remaining[-1].get(qn("w:w")) or 0)
+            remaining[-1].set(qn("w:w"), str(last_width + notes_width))
+        except ValueError:
+            pass
+    for tr in tbl.findall(qn("w:tr")):
+        cells = tr.findall(qn("w:tc"))
+        if len(cells) >= 4:
+            tr.remove(cells[-1])
+
+
+def _apply_spec_sheet_options(
+    doc: docx.Document,
+    screens_table: Table,
+    naming_table: Table | None,
+    config: ShowConfig,
+    options: SpecSheetOptions,
+) -> None:
+    """Omit optional sections that the user unchecked on the Spec Doc tab."""
+    if not options.screen_notes_column:
+        _remove_notes_column(screens_table)
+
+    if not options.naming_convention:
+        block = _paragraphs_between(
+            doc,
+            lambda text: text.upper().startswith("FILENAME CONVENTION"),
+            lambda text: text.upper().startswith("FOLDER STRUCTURE")
+            or text.upper().startswith("BEFORE FULL DELIVERY")
+            or text.upper().startswith("KEY RULES"),
+        )
+        for para in block:
+            _delete_paragraph(para)
+        if naming_table is not None:
+            naming_table._tbl.getparent().remove(naming_table._tbl)
+
+    if not options.folder_structure:
+        block = _paragraphs_between(
+            doc,
+            lambda text: text.upper().startswith("FOLDER STRUCTURE"),
+            lambda text: text.upper().startswith("BEFORE FULL DELIVERY")
+            or text.upper().startswith("KEY RULES"),
+        )
+        for para in block:
+            _delete_paragraph(para)
+        # The intake mode note sits right after the folder tree.
+        for note in (_INTAKE_NOTE_ROUTED, _INTAKE_NOTE_FLAT):
+            for para in doc.paragraphs:
+                if para.text.strip() == note:
+                    _delete_paragraph(para)
+        if is_flat_intake(config):
+            pass
+
+    if not options.test_render:
+        block = _paragraphs_between(
+            doc,
+            lambda text: text.upper().startswith("BEFORE FULL DELIVERY"),
+            lambda text: text.upper().startswith("KEY RULES"),
+        )
+        for para in block:
+            _delete_paragraph(para)

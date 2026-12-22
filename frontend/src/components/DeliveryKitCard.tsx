@@ -84,7 +84,9 @@ export function DeliveryKitCard({ show, refreshKey }: DeliveryKitCardProps) {
     }
   }, [])
 
-  const pickExtraFromServer = useCallback(async () => {
+  const addExtraFiles = useCallback(async () => {
+    // Prefer the native OS file picker (returns full paths). Fall back to the
+    // browser file input when the native picker is unavailable.
     try {
       const picked = await pickFileFromServer(
         'Add a file to the delivery kit',
@@ -99,8 +101,8 @@ export function DeliveryKitCard({ show, refreshKey }: DeliveryKitCardProps) {
           : [...current, { key: nextExtraKey(), kind: 'path', path: picked, name: fileBasename(picked), size: null }],
       )
       setResult(null)
-    } catch (err) {
-      setBuildError(formatSpecError(err))
+    } catch {
+      fileInputRef.current?.click()
     }
   }, [])
 
@@ -253,11 +255,8 @@ export function DeliveryKitCard({ show, refreshKey }: DeliveryKitCardProps) {
         >
           <span>Drag and drop files here, such as a venue layout render .png or .pdf</span>
           <div className="delivery-kit-dropzone-actions">
-            <button type="button" className="btn-secondary" onClick={() => fileInputRef.current?.click()}>
-              Choose files
-            </button>
-            <button type="button" className="btn-secondary" onClick={() => void pickExtraFromServer()}>
-              Pick from disk
+            <button type="button" className="btn-secondary" onClick={() => void addExtraFiles()}>
+              Add files
             </button>
           </div>
           <input

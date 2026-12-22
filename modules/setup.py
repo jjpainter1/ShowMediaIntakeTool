@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import sys
 import subprocess
 from dataclasses import dataclass
 from datetime import date
@@ -45,7 +46,7 @@ def find_notepad_pp() -> Path | None:
 
 
 def open_in_explorer(path: Path) -> bool:
-    """Open a folder in File Explorer, or reveal a file with /select."""
+    """Open a folder in the file manager, or reveal a file (Windows /select)."""
     try:
         resolved = path.resolve()
     except OSError:
@@ -54,14 +55,136 @@ def open_in_explorer(path: Path) -> bool:
     if not resolved.exists():
         return False
 
+    if sys.platform == "win32":
+        return _open_in_windows_explorer(resolved)
+
+    target = resolved if resolved.is_dir() else resolved.parent
     try:
-        if resolved.is_dir():
-            os.startfile(str(resolved))
-            return True
-        subprocess.Popen(["explorer", "/select,", str(resolved)])
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(
+                ["xdg-open", str(target)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         return True
     except OSError:
         return False
+
+
+def _allow_set_foreground() -> None:
+    """Let the next window take the foreground on Windows (ASFW_ANY)."""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.AllowSetForegroundWindow(0xFFFFFFFF)  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001  (foreground is best effort)
+        pass
+
+
+_EXPLORER_FOREGROUND_SCRIPT = r"""
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -Namespace SmitWin -Name Native -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+'@
+$want = [string]$env:SMIT_EXPLORER_FOLDER
+$want = $want.TrimEnd('\', '/').ToLowerInvariant()
+for ($i = 0; $i -lt 16; $i++) {
+  $shell = New-Object -ComObject Shell.Application
+  foreach ($w in @($shell.Windows())) {
+    $path = $null
+    try { $path = $w.Document.Folder.Self.Path } catch {}
+    if (-not $path) { continue }
+    if ($path.TrimEnd('\', '/').ToLowerInvariant() -ne $want) { continue }
+    $hwnd = [IntPtr][int64]$w.HWND
+    if ([SmitWin.Native]::IsIconic($hwnd)) { [void][SmitWin.Native]::ShowWindow($hwnd, 9) }
+    [void][SmitWin.Native]::BringWindowToTop($hwnd)
+    [void][SmitWin.Native]::SetForegroundWindow($hwnd)
+    if ([SmitWin.Native]::GetForegroundWindow() -eq $hwnd) { exit 0 }
+    $flags = 0x0001 -bor 0x0002 -bor 0x0040
+    [void][SmitWin.Native]::SetWindowPos($hwnd, [IntPtr](-1), 0, 0, 0, 0, $flags)
+    [void][SmitWin.Native]::SetWindowPos($hwnd, [IntPtr](-2), 0, 0, 0, 0, $flags)
+    if ([SmitWin.Native]::GetForegroundWindow() -eq $hwnd) { exit 0 }
+  }
+  Start-Sleep -Milliseconds 250
+}
+exit 1
+"""
+
+
+def _explorer_foreground_command() -> list[str]:
+    """PowerShell command that raises the Explorer window named in SMIT_EXPLORER_FOLDER."""
+    return [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        _EXPLORER_FOREGROUND_SCRIPT,
+    ]
+
+
+def _bring_explorer_to_front(folder: Path) -> None:
+    """Run the foreground helper in the background with a hard timeout."""
+    import os
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    env = dict(os.environ)
+    env["SMIT_EXPLORER_FOLDER"] = str(folder)
+    try:
+        subprocess.run(
+            _explorer_foreground_command(),
+            timeout=10,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _open_in_windows_explorer(resolved: Path) -> bool:
+    """Open Explorer and bring its window to the front without blocking."""
+    _allow_set_foreground()
+    try:
+        if resolved.is_dir():
+            subprocess.Popen(["explorer.exe", str(resolved)])
+            folder = resolved
+        else:
+            subprocess.Popen(["explorer.exe", "/select,", str(resolved)])
+            folder = resolved.parent
+    except OSError:
+        return False
+    try:
+        import threading
+
+        threading.Thread(
+            target=_bring_explorer_to_front_safe,
+            args=(folder,),
+            name="smit-explorer-foreground",
+            daemon=True,
+        ).start()
+    except RuntimeError:
+        pass
+    return True
+
+
+def _bring_explorer_to_front_safe(folder: Path) -> None:
+    try:
+        _bring_explorer_to_front(folder)
+    except Exception:  # noqa: BLE001  (foreground is best effort)
+        pass
 
 
 def open_with_default_app(file_path: Path) -> bool:
@@ -108,7 +231,7 @@ def open_in_editor(file_path: Path) -> bool:
 # ---------------------------------------------------------------------------
 
 def show_folder_name(show_name: str, show_date: str) -> str:
-    """Build the on-disk folder name: ShowName_YYYYMMDD."""
+    """Build the on-disk folder name: ShowName_YYYY-MM-DD."""
     name = show_name.strip()
     if not name:
         raise ConfigError("Show name is required.")
@@ -121,7 +244,7 @@ def show_folder_name(show_name: str, show_date: str) -> str:
         parsed = date.fromisoformat(show_date)
     except ValueError as exc:
         raise ConfigError(f"Invalid show date: '{show_date}'") from exc
-    return f"{name}_{parsed.strftime('%Y%m%d')}"
+    return f"{name}_{parsed.isoformat()}"
 
 
 def _finalize_starter_config(config_path: Path, show_name: str, show_date: str) -> None:
@@ -205,6 +328,12 @@ def create_new_show(
 
     config_path = create_starter_config(show_root)
     _finalize_starter_config(config_path, show_name, show_date)
+    try:
+        from modules.user_prefs import apply_preferences_to_new_show
+
+        apply_preferences_to_new_show(config_path)
+    except OSError:
+        pass
     try:
         validate_config(json.loads(config_path.read_text(encoding="utf-8")))
     except ConfigInvalidError as exc:

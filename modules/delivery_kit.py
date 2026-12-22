@@ -125,11 +125,29 @@ def validate_zip_filename(name: object) -> str:
     return candidate
 
 
+def _latest_spec_doc(root: Path, docs: list[Path]) -> Path | None:
+    """Newest delivery spec: highest _DeliverySpec_vN version, legacy counted as v0.
+
+    Falls back to the most recently modified .docx when no delivery spec is found.
+    """
+    if not docs:
+        return None
+    from modules.spec_generator import newest_spec_doc
+
+    newest = newest_spec_doc(root, _show_name(root))
+    if newest is not None:
+        resolved = newest.resolve()
+        for doc in docs:
+            if doc.resolve() == resolved:
+                return doc
+    return max(docs, key=lambda f: f.stat().st_mtime)
+
+
 def preview_delivery_kit(show_root: Path) -> dict:
     root = _require_show_root(show_root)
     show_name = _show_name(root)
     docs = list_spec_docs(root)
-    latest = max(docs, key=lambda f: f.stat().st_mtime) if docs else None
+    latest = _latest_spec_doc(root, docs)
     spec_docs = []
     for doc in docs:
         entry = _file_entry(doc)
@@ -190,8 +208,9 @@ def _pick_spec_doc(
     if spec_doc_path:
         return _resolve_show_file(spec_doc_path, root, suffix=".docx", label="delivery spec")
     docs = list_spec_docs(root)
-    if docs:
-        return max(docs, key=lambda f: f.stat().st_mtime)
+    latest = _latest_spec_doc(root, docs)
+    if latest is not None:
+        return latest
     if generate_if_missing:
         try:
             return generate_spec(root, load_config(root)).resolve()

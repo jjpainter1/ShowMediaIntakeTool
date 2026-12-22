@@ -147,7 +147,7 @@ export function NewShowModal({
             id="new-show-folder-name"
             type="text"
             value={folderName}
-            placeholder="ShowName_YYYYMMDD"
+            placeholder="ShowName_YYYY-MM-DD"
             onChange={(event) => {
               setFolderDraft(event.target.value)
               setFolderNameDirty(true)

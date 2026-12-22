@@ -281,17 +281,17 @@ export const PatternControlGroups = ({
         </div>
       </section>
 
-      {/* Layers */}
+      {/* Pattern Overlays (formerly Layers) */}
       <section className="tp-group">
         <GroupHeader
-          title="Layers"
+          title="Pattern Overlays"
           overrideGroupKey="layers"
           mode={mode}
           usingDefaults={getInherited('layers')}
           onToggleUseDefaults={onToggleUseDefaults}
         />
         <div
-          className="tp-group-body"
+          className="tp-group-body tp-overlay-pills"
         >
           {[
             { key: 'panel_labels', label: 'Panel Labels' },

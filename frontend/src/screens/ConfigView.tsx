@@ -9,6 +9,7 @@ import {
   openShowConfig,
   pickFileFromServer,
   saveCustomPreset,
+  savePreferences,
   saveShowConfig,
   type PresetData,
   type ShowConfigData,
@@ -688,6 +689,33 @@ function FilenameTokenBuilder({ tokens, onChange, example, error }: FilenameToke
 }
 
 export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
+  const [savingDefaults, setSavingDefaults] = useState(false)
+
+  async function handleSaveDefaults() {
+    if (!config) {
+      return
+    }
+    const clean = (value: string | null | undefined) => {
+      const text = (value ?? '').trim()
+      return text.startsWith('REPLACE_WITH_') ? '' : text
+    }
+    setSavingDefaults(true)
+    setDefaultsStatus('idle')
+    try {
+      await savePreferences({
+        company_name: clean(config.operator.company_name),
+        operator_name: clean(config.operator.name),
+        operator_email: clean(config.operator.email),
+      })
+      setDefaultsStatus('saved')
+    } catch {
+      setDefaultsStatus('error')
+    } finally {
+      setSavingDefaults(false)
+    }
+  }
+  const [defaultsStatus, setDefaultsStatus] = useState<'idle' | 'saved' | 'error'>('idle')
+
   const [activeTab, setActiveTab] = useState<ConfigTab>('info')
   const [config, setConfig] = useState<ShowConfigData | null>(null)
   const [baseline, setBaseline] = useState('')
@@ -1078,9 +1106,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
               }
               error={fieldErrors.show_date}
             />
-            <h3 className="config-section-title">Operator</h3>
+            <h3 className="config-section-title">Contact &amp; Company</h3>
             <label className="field">
-              <span>Company name</span>
+              <span>Company Name</span>
               <input
                 type="text"
                 value={config.operator.company_name ?? ''}
@@ -1130,6 +1158,26 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   <span className="config-field-error">{fieldErrors.operator_email}</span>
                 )}
               </label>
+            </div>
+            <div className="contact-defaults-row">
+              <button
+                type="button"
+                className="btn-secondary contact-defaults-btn"
+                disabled={savingDefaults}
+                onClick={() => void handleSaveDefaults()}
+              >
+                {savingDefaults ? 'Saving...' : 'Save as defaults for new shows'}
+              </button>
+              {defaultsStatus === 'saved' && (
+                <span className="contact-defaults-status" role="status">
+                  Saved as defaults
+                </span>
+              )}
+              {defaultsStatus === 'error' && (
+                <span className="config-field-error" role="alert">
+                  Could not save defaults
+                </span>
+              )}
             </div>
             <h3 className="config-section-title">Intake Mode</h3>
             <label className="field">
@@ -1421,64 +1469,6 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
               </div>
             )}
 
-            <div className="config-spec-color-space">
-              <label className="field">
-                <span>Color Space on spec sheet (optional)</span>
-                <input
-                  type="text"
-                  list="spec-color-space-suggestions"
-                  maxLength={200}
-                  placeholder="e.g. Rec.709"
-                  value={
-                    typeof config.delivery?.color_space === 'string' ? config.delivery.color_space : ''
-                  }
-                  disabled={config.delivery?.color_space === ''}
-                  onChange={(event) => {
-                    const value = event.target.value
-                    updateConfig((current) => {
-                      const delivery = { ...current.delivery }
-                      if (value.trim() === '') {
-                        delete delivery.color_space
-                      } else {
-                        delivery.color_space = value
-                      }
-                      return { ...current, delivery }
-                    })
-                  }}
-                />
-                <datalist id="spec-color-space-suggestions">
-                  <option value="Rec.709" />
-                  <option value="Rec.2020" />
-                  <option value="DCI-P3" />
-                  <option value="sRGB" />
-                </datalist>
-              </label>
-              <label className="config-spec-color-space-omit">
-                <input
-                  type="checkbox"
-                  checked={config.delivery?.color_space === ''}
-                  onChange={(event) => {
-                    const omit = event.target.checked
-                    updateConfig((current) => {
-                      const delivery = { ...current.delivery }
-                      if (omit) {
-                        delivery.color_space = ''
-                      } else {
-                        delete delivery.color_space
-                      }
-                      return { ...current, delivery }
-                    })
-                  }}
-                />
-                <span>Leave the Color Space row out of the spec sheet</span>
-              </label>
-              <p className="config-screens-lead">
-                Leave blank to keep the automatic Color Space row. Type a value to print it in the
-                Color Space row of the Video Specifications table. This does not change intake
-                validation.
-              </p>
-            </div>
-
             <h3 className="config-section-title">Filename Convention</h3>
             <label className="field">
               <span>Delivery filename pattern</span>
@@ -1560,9 +1550,6 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             fieldWarnings={screenWarnings}
             showSpecs={config.expected_specs}
             codecs={config.expected_codecs}
-            showPath={show.path}
-            showName={config.show_name}
-            testPatterns={config.test_patterns}
             onScreensChange={updateScreens}
           />
 

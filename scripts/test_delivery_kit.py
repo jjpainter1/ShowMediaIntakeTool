@@ -105,7 +105,7 @@ def test_notes_fill_screen_table_notes_column() -> None:
     data["screens"][1]["notes"] = "  Center   Screen "
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp, data, patterns=False)
-        screens, _video = _tables(root / "PRI 2026_DeliverySpec.docx")
+        screens, _video = _tables(root / "PRI 2026_DeliverySpec_v1.docx")
         assert screens[1][3] == "Side Screens are mirrored", screens
         assert screens[2][3] == "Center Screen", screens
 
@@ -113,7 +113,7 @@ def test_notes_fill_screen_table_notes_column() -> None:
 def test_missing_notes_keep_existing_notes_column() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp, patterns=False)
-        screens, _video = _tables(root / "PRI 2026_DeliverySpec.docx")
+        screens, _video = _tables(root / "PRI 2026_DeliverySpec_v1.docx")
         assert screens[1][3] == "" and screens[2][3] == "", screens
     cfg = _build_show_config(_config())
     assert cfg.screens[0].notes == ""
@@ -153,7 +153,7 @@ def test_notes_round_trip_and_validation() -> None:
 def test_color_space_absent_keeps_automatic_row() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp, patterns=False)
-        _screens, video = _tables(root / "PRI 2026_DeliverySpec.docx")
+        _screens, video = _tables(root / "PRI 2026_DeliverySpec_v1.docx")
         labels = [row[0] for row in video]
         assert "Color Space" in labels
         color = video[labels.index("Color Space")][1]
@@ -165,7 +165,7 @@ def test_color_space_text_printed_below_codec() -> None:
     data["delivery"] = {"color_space": "Rec.709"}
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp, data, patterns=False)
-        _screens, video = _tables(root / "PRI 2026_DeliverySpec.docx")
+        _screens, video = _tables(root / "PRI 2026_DeliverySpec_v1.docx")
         labels = [row[0] for row in video]
         idx = labels.index("Color Space")
         assert labels[idx - 1] == "Codec", labels
@@ -178,7 +178,7 @@ def test_color_space_empty_removes_row() -> None:
     data["delivery"] = {"color_space": ""}
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp, data, patterns=False)
-        _screens, video = _tables(root / "PRI 2026_DeliverySpec.docx")
+        _screens, video = _tables(root / "PRI 2026_DeliverySpec_v1.docx")
         labels = [row[0] for row in video]
         assert "Color Space" not in labels, labels
         assert "Codec" in labels and "Pixel Aspect" in labels
@@ -220,7 +220,7 @@ def test_preview_lists_spec_and_patterns() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         root = _make_show(tmp)
         info = preview_delivery_kit(root)
-        assert [d["filename"] for d in info["spec_docs"]] == ["PRI 2026_DeliverySpec.docx"]
+        assert [d["filename"] for d in info["spec_docs"]] == ["PRI 2026_DeliverySpec_v1.docx"]
         assert info["spec_docs"][0]["latest"] is True
         assert [p["filename"] for p in info["patterns"]] == ["SCR01_1920x1080.png", "SCR02_8640x1080.png"]
         assert info["default_zip_filename"] == "PRI 2026_DeliveryKit_v1.zip"
@@ -247,7 +247,7 @@ def test_build_flat_zip_with_extras_and_dedupe() -> None:
         with zipfile.ZipFile(zip_path) as zf:
             names = zf.namelist()
             assert all("/" not in n and "\\" not in n for n in names), names
-            assert names[0] == "PRI 2026_DeliverySpec.docx", names
+            assert names[0] == "PRI 2026_DeliverySpec_v1.docx", names
             assert "SCR01_1920x1080.png" in names and "SCR02_8640x1080.png" in names
             assert "ScreenLayout.png" in names and "ScreenLayout_2.png" in names, names
             assert "SCR01_1920x1080_2.png" in names, names
@@ -303,7 +303,7 @@ def test_missing_spec_message_and_generate_option() -> None:
         except DeliveryKitError as exc:
             assert "Generate the spec" in str(exc)
         result = build_delivery_kit(root, generate_spec_if_missing=True)
-        assert result["included_files"][0] == "PRI 2026_DeliverySpec.docx"
+        assert result["included_files"][0] == "PRI 2026_DeliverySpec_v1.docx"
 
 
 def test_api_endpoints() -> None:

@@ -237,9 +237,9 @@ def test_custom_folder_name() -> None:
     assert root == parent / "My Custom Folder", root
     assert load_config(root).show_name == "Demo Show"
     auto = create_new_show(parent, "Demo Show", "2026-12-21")
-    assert auto == parent / "Demo Show_20261221", auto
+    assert auto == parent / "Demo Show_2026-12-21", auto
     blank = create_new_show(parent, "Other Show", "2026-12-21", "   ")
-    assert blank == parent / "Other Show_20261221", blank
+    assert blank == parent / "Other Show_2026-12-21", blank
     for bad in ("../evil", "a/b", "foo:bar", "a" + chr(92) + "b", "ends."):
         try:
             create_new_show(parent, "Demo Show", "2026-12-21", bad)

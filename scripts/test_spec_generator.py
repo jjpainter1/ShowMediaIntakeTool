@@ -277,18 +277,11 @@ def test_missing_optional_keys_still_generates() -> None:
         "validation_strictness": {},
     }
     document = _generate(data)
-    frame = _row_value(document, "Frame Rate")
-    color = _row_value(document, "Color Space")
-    assert frame == (
-        "As agreed with operator - must match across all deliverables for this show"
-    ), frame
-    assert color == "As agreed with operator", color
-    assert "16-235" not in color, color
-    audio = _row_value(document, "Audio")
-    assert audio == (
-        "As agreed with operator. Audio extracted at intake - embed in videos, "
-        "don't deliver separately"
-    ), audio
+    # Specs left at N/A (not set) are omitted from the Video Specifications table.
+    video_labels = [row.cells[0].text.strip() for row in document.tables[1].rows]
+    for omitted in ("Frame Rate", "Color Space", "Audio"):
+        assert omitted not in video_labels, video_labels
+    assert "Resolution" in video_labels and "Codec" in video_labels, video_labels
     assert _row_value(document, "Codec") == "H.264"
     assert _screen_notes(document, "SCR01") == ""
     assert "Project: Partial" in document.paragraphs[1].text

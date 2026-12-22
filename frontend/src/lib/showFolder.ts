@@ -7,6 +7,5 @@ export function todayIsoDate(): string {
 }
 
 export function buildShowFolderName(showName: string, showDate: string): string {
-  const ymd = showDate.replace(/-/g, '')
-  return `${showName.trim()}_${ymd}`
+  return `${showName.trim()}_${showDate.trim()}`
 }

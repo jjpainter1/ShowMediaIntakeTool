@@ -194,7 +194,7 @@ def test_lines_and_names() -> None:
         else:
             raise AssertionError(f"show_name {bad!r} should be rejected")
     from modules.setup import show_folder_name
-    assert show_folder_name("Demo Show", "2026-12-18") == "Demo Show_20261218"
+    assert show_folder_name("Demo Show", "2026-12-18") == "Demo Show_2026-12-18"
     assert tp.OUTPUT_FOLDER == "Media\\_REFERENCE\\TestPatterns"
     print("PASS  info block text, file names, and the output folder")
 

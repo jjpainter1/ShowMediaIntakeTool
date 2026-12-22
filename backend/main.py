@@ -19,11 +19,13 @@ from backend.routes import (
     codecs,
     health,
     intake,
+    preferences,
     presets,
     shows,
     spec,
     system,
     test_patterns,
+    delivery_kit,
 )
 from backend.runtime import new_instance_id, read_app_version
 
@@ -48,10 +50,12 @@ app.include_router(health.router, prefix="/api")
 app.include_router(shows.router, prefix="/api")
 app.include_router(intake.router, prefix="/api")
 app.include_router(presets.router, prefix="/api")
+app.include_router(preferences.router, prefix="/api")
 app.include_router(codecs.router, prefix="/api")
 app.include_router(spec.router, prefix="/api")
 app.include_router(system.router, prefix="/api")
 app.include_router(test_patterns.router, prefix="/api")
+app.include_router(delivery_kit.router, prefix="/api")
 
 
 @app.on_event("startup")

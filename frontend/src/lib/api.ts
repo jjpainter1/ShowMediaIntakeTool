@@ -1,3 +1,4 @@
+import type { DeliveryKitBuildResult, DeliveryKitPreview } from './deliveryKit'
 import { notifyBackendAuthMismatch, notifyBackendUnreachable } from './backendConnection'
 
 const API_BASE = import.meta.env.DEV ? (import.meta.env.VITE_API_BASE ?? '') : ''
@@ -840,6 +841,8 @@ export type ShowConfigData = {
     test_pattern?: ScreenTestPattern
     /** Optional manual accent color, #RRGGBB. Omitted means the automatic palette color. */
     color?: string
+    /** Optional note printed in the Notes column of the delivery spec screen table. */
+    notes?: string
   }[]
   test_patterns?: TestPatternSettings
   validation_strictness: Record<string, string>
@@ -853,6 +856,11 @@ export type ShowConfigData = {
     show_token?: string | null
     optional_screen_notes?: string | null
     vendor_notes?: string | null
+    /**
+     * Optional Color Space row text for the delivery spec. Omitted keeps the automatic
+     * row, an empty string leaves the row out, and text such as Rec.709 is printed as-is.
+     */
+    color_space?: string | null
   }
   filename_convention?: {
     enabled: boolean
@@ -1019,12 +1027,52 @@ export type SpecGenerateResult = {
   path: string
   output_path: string
   show_name: string
+  next_version?: string
 }
 
-export function generateSpec(showPath: string): Promise<SpecGenerateResult> {
+export type SpecSheetOptions = {
+  folder_structure: boolean
+  naming_convention: boolean
+  test_render: boolean
+  screen_notes_column: boolean
+}
+
+export function generateSpec(
+  showPath: string,
+  options?: { version?: string; initials?: string; options?: SpecSheetOptions },
+): Promise<SpecGenerateResult> {
   return apiRequest('/api/spec/generate', {
     method: 'POST',
-    body: JSON.stringify({ path: showPath }),
+    body: JSON.stringify({
+      path: showPath,
+      version: options?.version ?? null,
+      initials: options?.initials ?? '',
+      options: options?.options ?? null,
+    }),
+  })
+}
+
+export function fetchNextSpecVersion(
+  showPath: string,
+): Promise<{ show_name: string; next_version: string; filename: string }> {
+  const params = new URLSearchParams({ path: showPath })
+  return apiRequest(`/api/spec/next-version?${params}`)
+}
+
+export type UserPreferences = {
+  company_name: string
+  operator_name: string
+  operator_email: string
+}
+
+export function fetchPreferences(): Promise<UserPreferences> {
+  return apiRequest('/api/preferences')
+}
+
+export function savePreferences(prefs: UserPreferences): Promise<UserPreferences> {
+  return apiRequest('/api/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(prefs),
   })
 }
 
@@ -1202,5 +1250,28 @@ export function uploadTestPatternPng(
     method: 'PUT',
     headers: { 'Content-Type': 'image/png' },
     body: pngBlob,
+  })
+}
+
+export function fetchDeliveryKitPreview(showPath: string): Promise<DeliveryKitPreview> {
+  const params = new URLSearchParams({ path: showPath })
+  return apiRequest(`/api/delivery-kit/preview?${params}`)
+}
+
+export type DeliveryKitBuildBody = {
+  path: string
+  zip_filename?: string | null
+  include_spec_doc: boolean
+  spec_doc_path?: string | null
+  generate_spec_if_missing?: boolean
+  include_pattern_paths: string[]
+  extra_file_paths: string[]
+  extra_uploads: { filename: string; content_base64: string }[]
+}
+
+export function buildDeliveryKit(body: DeliveryKitBuildBody): Promise<DeliveryKitBuildResult> {
+  return apiRequest('/api/delivery-kit/build', {
+    method: 'POST',
+    body: JSON.stringify(body),
   })
 }

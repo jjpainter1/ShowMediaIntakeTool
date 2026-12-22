@@ -9,6 +9,7 @@ import {
   openShowConfig,
   pickFileFromServer,
   saveCustomPreset,
+  savePreferences,
   saveShowConfig,
   type PresetData,
   type ShowConfigData,
@@ -688,6 +689,33 @@ function FilenameTokenBuilder({ tokens, onChange, example, error }: FilenameToke
 }
 
 export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
+  const [savingDefaults, setSavingDefaults] = useState(false)
+
+  async function handleSaveDefaults() {
+    if (!config) {
+      return
+    }
+    const clean = (value: string | null | undefined) => {
+      const text = (value ?? '').trim()
+      return text.startsWith('REPLACE_WITH_') ? '' : text
+    }
+    setSavingDefaults(true)
+    setDefaultsStatus('idle')
+    try {
+      await savePreferences({
+        company_name: clean(config.operator.company_name),
+        operator_name: clean(config.operator.name),
+        operator_email: clean(config.operator.email),
+      })
+      setDefaultsStatus('saved')
+    } catch {
+      setDefaultsStatus('error')
+    } finally {
+      setSavingDefaults(false)
+    }
+  }
+  const [defaultsStatus, setDefaultsStatus] = useState<'idle' | 'saved' | 'error'>('idle')
+
   const [activeTab, setActiveTab] = useState<ConfigTab>('info')
   const [config, setConfig] = useState<ShowConfigData | null>(null)
   const [baseline, setBaseline] = useState('')
@@ -1078,9 +1106,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
               }
               error={fieldErrors.show_date}
             />
-            <h3 className="config-section-title">Operator</h3>
+            <h3 className="config-section-title">Contact &amp; Company</h3>
             <label className="field">
-              <span>Company name</span>
+              <span>Company Name</span>
               <input
                 type="text"
                 value={config.operator.company_name ?? ''}
@@ -1130,6 +1158,26 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
                   <span className="config-field-error">{fieldErrors.operator_email}</span>
                 )}
               </label>
+            </div>
+            <div className="contact-defaults-row">
+              <button
+                type="button"
+                className="btn-secondary contact-defaults-btn"
+                disabled={savingDefaults}
+                onClick={() => void handleSaveDefaults()}
+              >
+                {savingDefaults ? 'Saving...' : 'Save as defaults for new shows'}
+              </button>
+              {defaultsStatus === 'saved' && (
+                <span className="contact-defaults-status" role="status">
+                  Saved as defaults
+                </span>
+              )}
+              {defaultsStatus === 'error' && (
+                <span className="config-field-error" role="alert">
+                  Could not save defaults
+                </span>
+              )}
             </div>
             <h3 className="config-section-title">Intake Mode</h3>
             <label className="field">
@@ -1502,9 +1550,6 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             fieldWarnings={screenWarnings}
             showSpecs={config.expected_specs}
             codecs={config.expected_codecs}
-            showPath={show.path}
-            showName={config.show_name}
-            testPatterns={config.test_patterns}
             onScreensChange={updateScreens}
           />
 
@@ -1512,9 +1557,9 @@ export function ConfigView({ show, onSaved, onDirtyChange }: ConfigViewProps) {
             <div className="config-screen-notes-section">
               <h3 className="config-section-title">Screen configuration notes</h3>
               <p className="config-screens-lead">
-                Appears below the Screen Configuration table in the delivery spec. The Notes
-                column in the table is left blank for you to fill in manually in Word after
-                generation.
+                Appears below the Screen Configuration table in the delivery spec. Each
+                screen's Notes field on its card fills that screen's Notes column in the
+                table automatically.
               </p>
               <label className="field">
                 <textarea

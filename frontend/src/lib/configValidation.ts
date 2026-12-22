@@ -335,6 +335,10 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
   if (vendorNotes) {
     delivery.vendor_notes = vendorNotes
   }
+  const specColorSpace = config.delivery?.color_space
+  if (typeof specColorSpace === 'string') {
+    delivery.color_space = specColorSpace.trim()
+  }
   return {
     ...config,
     schema_version: 2,
@@ -352,6 +356,8 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
       const rest = { ...screen }
       delete rest.uid
       delete rest.color
+      delete rest.notes
+      const notes = typeof screen.notes === 'string' ? screen.notes.trim() : ''
       const color = typeof screen.color === 'string' ? screen.color.trim().toLowerCase() : ''
       delete rest.name
       delete rest.resolution
@@ -362,6 +368,7 @@ export function buildConfigPayload(config: ShowConfigData): ShowConfigData {
         ...(screen.name?.trim() ? { name: screen.name.trim() } : {}),
         ...(screen.resolution?.trim() ? { resolution: screen.resolution.trim() } : {}),
         ...(/^#[0-9a-f]{6}$/.test(color) ? { color } : {}),
+        ...(notes ? { notes } : {}),
       }
       if (perScreen && screen.expected_specs) {
         row.expected_specs = { ...screen.expected_specs }

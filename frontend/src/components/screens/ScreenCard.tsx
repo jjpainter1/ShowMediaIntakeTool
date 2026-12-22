@@ -631,6 +631,17 @@ export function ScreenCard({
         </div>
         <AspectCard resolution={resolution} accent={accent} screenId={screen.id} name={screen.name} />
       </div>
+      <label className="field screen-notes-field">
+        <span>Notes (optional)</span>
+        <input
+          value={screen.notes ?? ''}
+          placeholder="e.g. Side Screens are mirrored, Center Screen"
+          maxLength={500}
+          aria-label={`Notes for ${label}`}
+          data-screen-field="notes"
+          onChange={(event) => onPatch({ notes: event.target.value })}
+        />
+      </label>
     </article>
   )
 }
